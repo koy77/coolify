@@ -36,12 +36,26 @@ class DeployPanel extends Component
 
     public function mount(): void
     {
-        $this->loadApps();
+        // The environment map is stable; keep it in code so the page never waits on the bridge.
+        $this->apps = [
+            [
+                'name' => 'beta',
+                'uuid' => 'bnyhcjkqt6wssuzqbypk1cee',
+                'api' => 'http://116.202.179.95:8281',
+                'front' => 'http://116.202.179.95:8282',
+            ],
+            [
+                'name' => 'beta1',
+                'uuid' => 'snjn6mlxq0eyhf3odyiodzbz',
+                'api' => 'http://116.202.179.95:8181',
+                'front' => 'http://116.202.179.95:8182',
+            ],
+        ];
     }
 
     public function loadApps(): void
     {
-        $res = $this->host('GET', '?api=apps');
+        $res = $this->host('GET', '?api=apps', null, 5);
         if (! ($res['ok'] ?? false)) {
             $this->error = $res['error'] ?? 'Cannot load environments';
 
