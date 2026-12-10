@@ -61,7 +61,7 @@
                 <label for="dp-backend">Backend (Dentelo)</label>
                 <select id="dp-backend" class="dp-input" wire:model="backend">
                     @foreach ($branches['backend'] ?? [] as $branch)
-                        <option value="{{ $branch }}">{{ $branch }}</option>
+                        <option value="{{ $branch }}" @selected($backend === $branch)>{{ $branch }}</option>
                     @endforeach
                 </select>
             </div>
@@ -69,7 +69,7 @@
                 <label for="dp-frontend">Frontend (dentelo-web)</label>
                 <select id="dp-frontend" class="dp-input" wire:model="frontend">
                     @foreach ($branches['frontend'] ?? [] as $branch)
-                        <option value="{{ $branch }}">{{ $branch }}</option>
+                        <option value="{{ $branch }}" @selected($frontend === $branch)>{{ $branch }}</option>
                     @endforeach
                 </select>
             </div>
@@ -77,7 +77,7 @@
                 <label for="dp-parser">Parser</label>
                 <select id="dp-parser" class="dp-input" wire:model="parser">
                     @foreach ($branches['parser'] ?? [] as $branch)
-                        <option value="{{ $branch }}">{{ $branch }}</option>
+                        <option value="{{ $branch }}" @selected($parser === $branch)>{{ $branch }}</option>
                     @endforeach
                 </select>
             </div>
