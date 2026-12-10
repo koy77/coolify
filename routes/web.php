@@ -598,6 +598,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
 });
 
 Route::middleware(['auth'])->group(function () {
+    Route::get('/deploy-panel', \App\Livewire\DeployPanel::class)->name('deploy-panel');
     Route::get('/select-team', SelectTeam::class)->name('team.select');
 });
 
