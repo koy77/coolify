@@ -116,6 +116,7 @@
                 // An entry with children opens a submenu in place of the main menu (back button + its pages).
                 $navSections = collect([
                     'Workspace' => [
+                        ['label' => 'Deploy', 'icon' => 'deploy-canvas', 'href' => '/deploy-panel', 'active' => request()->is('deploy-panel')],
                         ['label' => 'Dashboard', 'icon' => 'dashboard', 'href' => '/', 'active' => request()->is('/', 'dashboard/*', 'canvas')],
                         ['label' => 'Projects', 'icon' => 'projects', 'href' => route('project.index'), 'active' => request()->is('projects', 'projects/*', 'project/*')],
                         ['label' => 'Monitoring', 'icon' => 'graph', 'children' => [
