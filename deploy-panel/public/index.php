@@ -9,8 +9,17 @@ if ($api !== null) {
 
     if ($api === 'apps') {
         $apps = [];
-        foreach ($CONFIG['apps'] as $name => $meta) {
-            $apps[] = ['name' => $name, 'uuid' => $meta['uuid'], 'api' => $meta['api'], 'front' => $meta['front']];
+        foreach (apps_config() as $name => $meta) {
+            $apps[] = [
+                'name' => $name,
+                'uuid' => $meta['uuid'],
+                'api' => $meta['api'],
+                'front' => $meta['front'],
+                'domains' => $meta['domains'] ?? [],
+                'refs' => $meta['refs'] ?? [],
+                'api_port' => $meta['api_port'] ?? 0,
+                'front_port' => $meta['front_port'] ?? 0,
+            ];
         }
         json_out(['ok' => true, 'apps' => $apps]);
     }
@@ -33,7 +42,8 @@ if ($api !== null) {
         $frontend = (string) ($body['frontend'] ?? '');
         $parser = (string) ($body['parser'] ?? '');
 
-        if (!isset($CONFIG['apps'][$env])) {
+        $apps = apps_config();
+        if (!isset($apps[$env])) {
             json_out(['ok' => false, 'error' => 'Unknown environment'], 400);
         }
         foreach (['backend' => $backend, 'frontend' => $frontend, 'parser' => $parser] as $name => $ref) {
@@ -42,39 +52,97 @@ if ($api !== null) {
             }
         }
 
-        $uuid = $CONFIG['apps'][$env]['uuid'];
+        $pipeline = 'p' . bin2hex(random_bytes(6));
+        $testRun = bin2hex(random_bytes(6));
         $tag = $env . '-' . date('YmdHis');
-        $errors = [];
-        foreach ([
-            ['BACKEND_REF', $backend, true, false],
-            ['FRONTEND_REF', $frontend, true, false],
-            ['PARSER_REF', $parser, true, false],
-            ['RELEASE_TAG', $tag, true, true],
-        ] as [$key, $value, $bt, $rt]) {
-            [$code, $data, $raw] = set_env($uuid, $key, $value, $bt, $rt);
-            if ($code < 200 || $code >= 300) {
-                $errors[] = $key . ': HTTP ' . $code . ' ' . ($data['message'] ?? mb_substr($raw, 0, 200));
-            }
+        $dir = RUNS_DIR . '/' . $testRun;
+        if (!@mkdir($dir, 0700, true) && !is_dir($dir)) {
+            json_out(['ok' => false, 'error' => 'Cannot create run directory'], 500);
         }
-        if ($errors) {
-            json_out(['ok' => false, 'error' => implode('; ', $errors)], 500);
-        }
+        record_deploy_row($env, $apps[$env]['uuid'], ['backend' => $backend, 'frontend' => $frontend, 'parser' => $parser], $tag, '', $pipeline, $testRun, 'running', 'testing');
 
-        [$code, $data, $raw] = coolify('POST', '/deploy', ['uuid' => $uuid]);
-        $deployment = $data['deployments'][0]['deployment_uuid'] ?? null;
-        if ($code < 200 || $code >= 300 || !$deployment) {
-            json_out(['ok' => false, 'error' => 'Deploy failed: HTTP ' . $code . ' ' . mb_substr($raw, 0, 300)], 500);
-        }
-
-        record_deploy($env, $uuid, ['backend' => $backend, 'frontend' => $frontend, 'parser' => $parser], $tag, $deployment);
+        $cmd = 'nohup /usr/bin/env bash ' . escapeshellarg(PANEL_ROOT . '/deploy-pipeline.sh')
+            . ' ' . escapeshellarg($pipeline)
+            . ' ' . escapeshellarg($testRun)
+            . ' ' . escapeshellarg($env)
+            . ' ' . escapeshellarg($backend)
+            . ' ' . escapeshellarg($frontend)
+            . ' ' . escapeshellarg($parser)
+            . ' ' . escapeshellarg($tag)
+            . ' >> ' . escapeshellarg($dir . '/pipeline.log') . ' 2>&1 & echo $!';
+        $pid = trim((string) shell_exec($cmd));
 
         json_out([
             'ok' => true,
-            'deployment' => $deployment,
+            'pipeline' => $pipeline,
+            'test_run' => $testRun,
             'tag' => $tag,
-            'env' => $env,
-            'refs' => ['backend' => $backend, 'frontend' => $frontend, 'parser' => $parser],
+            'pid' => $pid,
+            'status' => 'testing',
         ]);
+    }
+
+    // Internal: called by deploy-pipeline.sh after the tests passed.
+    if ($api === 'deploy_start') {
+        $body = json_decode((string) file_get_contents('php://input'), true);
+        if (!is_array($body)) {
+            json_out(['ok' => false, 'error' => 'Invalid JSON'], 400);
+        }
+        $pipeline = (string) ($body['pipeline'] ?? '');
+        $testRun = (string) ($body['test_run'] ?? '');
+        $env = (string) ($body['env'] ?? '');
+        $backend = (string) ($body['backend'] ?? '');
+        $frontend = (string) ($body['frontend'] ?? '');
+        $parser = (string) ($body['parser'] ?? '');
+        $tag = (string) ($body['tag'] ?? '');
+        if (!preg_match('/^p[a-f0-9]{8,24}$/', $pipeline) || !preg_match('/^[a-f0-9]{8,24}$/', $testRun)) {
+            json_out(['ok' => false, 'error' => 'Invalid pipeline id'], 400);
+        }
+        $apps = apps_config();
+        if (!isset($apps[$env])) {
+            json_out(['ok' => false, 'error' => 'Unknown environment'], 400);
+        }
+        foreach (['backend' => $backend, 'frontend' => $frontend, 'parser' => $parser] as $name => $ref) {
+            if (!valid_ref($ref)) {
+                json_out(['ok' => false, 'error' => 'Invalid ' . $name . ' ref'], 400);
+            }
+        }
+        if (!valid_ref($tag) || pipeline_row($pipeline) === null) {
+            json_out(['ok' => false, 'error' => 'Unknown pipeline or tag'], 400);
+        }
+        $res = perform_deploy($env, ['backend' => $backend, 'frontend' => $frontend, 'parser' => $parser], $tag, $pipeline, $testRun);
+        if (! ($res['ok'] ?? false)) {
+            $error = (string) ($res['error'] ?? 'Deploy failed');
+            record_pipeline_result($pipeline, 'deploy_failed', 'passed', $error);
+            json_out(['ok' => false, 'error' => $error], 500);
+        }
+        json_out(['ok' => true, 'pipeline' => $pipeline, 'deployment' => $res['deployment'], 'tag' => $res['tag']]);
+    }
+
+    // Internal: called by deploy-pipeline.sh when the tests failed.
+    if ($api === 'deploy_failed') {
+        $body = json_decode((string) file_get_contents('php://input'), true);
+        if (!is_array($body)) {
+            json_out(['ok' => false, 'error' => 'Invalid JSON'], 400);
+        }
+        $pipeline = (string) ($body['pipeline'] ?? '');
+        if (!preg_match('/^p[a-f0-9]{8,24}$/', $pipeline) || pipeline_row($pipeline) === null) {
+            json_out(['ok' => false, 'error' => 'Unknown pipeline'], 400);
+        }
+        record_pipeline_result($pipeline, 'tests_failed', 'failed', 'tests failed');
+        json_out(['ok' => true, 'pipeline' => $pipeline]);
+    }
+
+    if ($api === 'deploy_status') {
+        $id = (string) ($_GET['id'] ?? '');
+        if (!preg_match('/^p[a-f0-9]{8,24}$/', $id)) {
+            json_out(['ok' => false, 'error' => 'Invalid pipeline id'], 400);
+        }
+        $res = pipeline_status($id);
+        if (! ($res['ok'] ?? false)) {
+            json_out($res, 404);
+        }
+        json_out($res);
     }
 
     if ($api === 'deployment') {
@@ -87,12 +155,14 @@ if ($api !== null) {
             json_out(['ok' => false, 'error' => 'Deployment not found (HTTP ' . $code . ')'], 404);
         }
         $status = (string) ($data['status'] ?? 'unknown');
+        $pipeline = pipeline_for_deployment($id);
         if (deploy_status($id) !== $status) {
-            record_deploy_status($id, $status);
+            record_deploy_status($id, $status, $pipeline);
         }
         json_out([
             'ok' => true,
             'status' => $status,
+            'pipeline' => $pipeline,
             'commit' => $data['commit'] ?? '',
             'started' => $data['deploy_started_at'] ?? $data['created_at'] ?? '',
             'finished' => $data['deploy_finished_at'] ?? '',
@@ -243,11 +313,9 @@ if ($api !== null) {
         </div>
         <div class="links" id="links"></div>
         <div class="actions">
-            <label class="check"><input type="checkbox" id="withTests" checked> сначала прогнать тесты</label>
             <button class="primary" id="deployBtn">Deploy</button>
-            <button class="secondary" id="testBtn">Только тесты</button>
         </div>
-        <div class="hint">Deploy ставит refs в Coolify, запускает сборку и выкатку. Тесты — отдельный прогон на сервере (backend phpunit + frontend tsc/lint) без деплоя.</div>
+        <div class="hint">Deploy сначала прогоняет тесты (backend phpunit + frontend tsc/lint); при падении тестов деплой не запускается.</div>
     </section>
 
     <section class="card">
@@ -273,7 +341,6 @@ function badge(kind, text) {
 function setBusy(v) {
     busy = v;
     el('deployBtn').disabled = v;
-    el('testBtn').disabled = v;
 }
 function showLog(text) {
     const log = el('log');
@@ -308,47 +375,28 @@ async function load() {
     updateLinks();
 }
 function stopPoll() { if (poll) { clearInterval(poll); poll = null; } }
-async function pollDeployment(id) {
+async function pollPipeline(id) {
     stopPoll();
     poll = setInterval(async () => {
-        const data = await api('?api=deployment&id=' + encodeURIComponent(id));
+        const data = await api('?api=deploy_status&id=' + encodeURIComponent(id));
         if (!data.ok) { badge('error', 'error'); el('meta').textContent = data.error || ''; stopPoll(); setBusy(false); return; }
-        badge(data.status, data.status);
-        el('meta').textContent = 'deployment ' + id + (data.commit ? ' · ' + data.commit.slice(0, 12) : '');
+        badge(data.status, data.status + (data.test_status ? ' · tests: ' + data.test_status : ''));
+        el('meta').textContent = 'pipeline ' + id + (data.tag ? ' · tag ' + data.tag : '') + (data.deployment ? ' · deployment ' + data.deployment : '');
         showLog(data.log);
-        if (['finished', 'failed', 'cancelled'].includes(data.status)) { stopPoll(); setBusy(false); }
+        if (['finished', 'failed', 'tests_failed', 'deploy_failed'].includes(data.status)) { stopPoll(); setBusy(false); }
     }, 3000);
 }
 async function doDeploy() {
     if (busy) return;
-    setBusy(true); badge('running', 'queued'); el('meta').textContent = 'queued'; showLog('Queueing deployment…');
+    setBusy(true); badge('running', 'tests: starting'); el('meta').textContent = 'starting'; showLog('Запуск тестов…');
     const body = { env: el('env').value, backend: el('backend').value, frontend: el('frontend').value, parser: el('parser').value };
     const data = await api('?api=deploy', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     if (!data.ok) { badge('error', 'error'); showLog(data.error || 'Deploy failed'); setBusy(false); return; }
-    el('meta').textContent = 'deployment ' + data.deployment + ' · tag ' + data.tag;
-    pollDeployment(data.deployment);
-}
-async function pollTest(id) {
-    stopPoll();
-    poll = setInterval(async () => {
-        const data = await api('?api=test_status&id=' + encodeURIComponent(id));
-        badge(data.status, 'tests: ' + data.status);
-        showLog(data.log);
-        if (['passed', 'failed'].includes(data.status)) { stopPoll(); setBusy(false); }
-    }, 3000);
-}
-async function doTest() {
-    if (busy) return;
-    setBusy(true); badge('running', 'tests: starting'); el('meta').textContent = 'test run'; showLog('Starting tests…');
-    const body = { backend: el('backend').value, frontend: el('frontend').value, parser: el('parser').value };
-    const data = await api('?api=test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    if (!data.ok) { badge('error', 'error'); showLog(data.error || 'Test start failed'); setBusy(false); return; }
-    el('meta').textContent = 'test run ' + data.run;
-    pollTest(data.run);
+    el('meta').textContent = 'pipeline ' + data.pipeline + ' · tag ' + data.tag;
+    pollPipeline(data.pipeline);
 }
 el('env').addEventListener('change', updateLinks);
 el('deployBtn').addEventListener('click', doDeploy);
-el('testBtn').addEventListener('click', doTest);
 load();
 </script>
 </body>

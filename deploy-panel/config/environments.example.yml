@@ -1,0 +1,30 @@
+# Публичные URL — то, что реально отдаёт Apache (vhost -> 127.0.0.1:port).
+# Рабочий файл: /srv/deploy-panel/config/environments.yml (вне git, правится на сервере).
+# После правки панель подхватывает URL на следующем запросе; deploy пишет их в env приложения.
+environments:
+  beta:
+    app_uuid: bnyhcjkqt6wssuzqbypk1cee
+    api_url: https://preprod.dentelo.fr
+    front_url: https://dev.dentelo.fr
+    api_port: 8281
+    front_port: 8282
+    domains:
+      api: preprod.dentelo.fr
+      front: dev.dentelo.fr
+    refs:
+      backend: beta
+      frontend: preprod
+      parser: master
+  beta1:
+    app_uuid: snjn6mlxq0eyhf3odyiodzbz
+    api_url: http://116.202.179.95:8181
+    front_url: http://116.202.179.95:8182
+    api_port: 8181
+    front_port: 8182
+    domains:
+      api: ""
+      front: ""
+    refs:
+      backend: master
+      frontend: master
+      parser: master

@@ -9,7 +9,8 @@
         .dp-card { border: 1px solid rgba(0,0,0,.08); border-radius: 12px; padding: 16px 18px; background: #fff; }
         html.dark .dp-card { background: #171a21; border-color: rgba(255,255,255,.08); }
         .dp-grid4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
-        .dp-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 16px; }
+        .dp-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+        .dp-grid2.cards { margin-top: 0; }
         .dp-field label { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: .6px; color: #8b93a7; margin-bottom: 6px; }
         .dp-input { width: 100%; padding: 9px 10px; border-radius: 8px; border: 1px solid rgba(0,0,0,.14); background: #fff; color: inherit; font: inherit; outline: none; }
         .dp-input:focus { border-color: #2563eb; }
@@ -29,15 +30,12 @@
         .dp-card-head h2 { margin: 0; font-size: 12px; text-transform: uppercase; letter-spacing: .7px; color: #8b93a7; font-weight: 600; }
         .dp-badge { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px; border: 1px solid rgba(0,0,0,.1); font-size: 11px; font-weight: 600; color: #8b93a7; }
         html.dark .dp-badge { border-color: rgba(255,255,255,.12); }
-        .dp-badge.queued, .dp-badge.running, .dp-badge.in_progress { color: #b7791f; border-color: rgba(183,121,31,.35); }
+        .dp-badge.queued, .dp-badge.running, .dp-badge.in_progress, .dp-badge.testing { color: #b7791f; border-color: rgba(183,121,31,.35); }
         .dp-badge.finished, .dp-badge.passed { color: #1f8a50; border-color: rgba(47,191,113,.35); }
-        .dp-badge.failed, .dp-badge.cancelled { color: #c22a2f; border-color: rgba(229,72,77,.35); }
+        .dp-badge.failed, .dp-badge.cancelled, .dp-badge.tests_failed, .dp-badge.deploy_failed { color: #c22a2f; border-color: rgba(229,72,77,.35); }
         .dp-meta { margin-top: 8px; font: 12px/1.5 ui-monospace, monospace; color: #8b93a7; word-break: break-word; }
-        .dp-log { margin: 12px 0 0; padding: 12px; background: #0b0d11; color: #c8ceda; border-radius: 8px; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; height: 320px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
-        .dp-tabs { display: flex; gap: 6px; margin: 18px 0 12px; border-bottom: 1px solid rgba(0,0,0,.08); }
-        html.dark .dp-tabs { border-color: rgba(255,255,255,.08); }
-        .dp-tab { padding: 8px 14px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: #8b93a7; font: inherit; font-weight: 600; cursor: pointer; }
-        .dp-tab.active { color: #2563eb; border-bottom-color: #2563eb; }
+        .dp-log { margin: 12px 0 0; padding: 12px; background: #0b0d11; color: #c8ceda; border-radius: 8px; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; height: 280px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
+        .dp-section { margin-top: 16px; }
         .dp-table { width: 100%; border-collapse: collapse; font-size: 12px; }
         .dp-table th { text-align: left; font-weight: 600; color: #8b93a7; padding: 8px 10px; border-bottom: 1px solid rgba(0,0,0,.08); white-space: nowrap; }
         html.dark .dp-table th { border-color: rgba(255,255,255,.08); }
@@ -46,22 +44,21 @@
         .dp-table .mono { font-family: ui-monospace, monospace; color: #8b93a7; }
         .dp-link { color: #2563eb; text-decoration: none; white-space: nowrap; }
         .dp-link:hover { text-decoration: underline; }
-        .dp-linkbtn { padding: 0; border: 0; background: transparent; color: #2563eb; font: inherit; cursor: pointer; }
-        .dp-linkbtn:hover { text-decoration: underline; }
+        .dp-log-link { display: inline-block; margin-top: 6px; font-size: 11px; }
         @media (max-width: 900px) { .dp-grid4 { grid-template-columns: 1fr 1fr; } .dp-grid2 { grid-template-columns: 1fr; } }
     </style>
 
     <div class="dp-head">
         <div>
             <h1>Deploy stack</h1>
-            <p>Dentelo · docker-compose.coolify.yml · выбери ветки и выкати в окружение</p>
+            <p>Dentelo · docker-compose.coolify.yml · тесты → сборка → выкатка в окружение</p>
         </div>
         <button type="button" class="dp-btn" wire:click="loadBranches" wire:loading.attr="disabled" wire:target="loadBranches">
             Обновить ветки
         </button>
     </div>
 
-    <div class="dp-grid2" style="margin-top:0">
+    <div class="dp-grid2 cards">
         @foreach ($current as $envName => $state)
             @php
                 $cur = $state['current'] ?? null;
@@ -93,158 +90,116 @@
         @endforeach
     </div>
 
-    <div class="dp-tabs">
-        <button type="button" class="dp-tab {{ $tab === 'deploy' ? 'active' : '' }}" wire:click="setTab('deploy')">Deploy</button>
-        <button type="button" class="dp-tab {{ $tab === 'history' ? 'active' : '' }}" wire:click="setTab('history')">Deploy history</button>
-        <button type="button" class="dp-tab {{ $tab === 'tests' ? 'active' : '' }}" wire:click="setTab('tests')">Tests</button>
+    <div class="dp-card dp-section">
+        <div class="dp-grid4">
+            <div class="dp-field">
+                <label for="dp-env">Environment</label>
+                <select id="dp-env" class="dp-input" wire:model.live="env">
+                    @foreach ($apps as $app)
+                        <option value="{{ $app['name'] }}">{{ $app['name'] }}</option>
+                    @endforeach
+                </select>
+            </div>
+            <div class="dp-field">
+                <label for="dp-backend">Backend (Dentelo)</label>
+                <select id="dp-backend" class="dp-input" wire:model="backend">
+                    @foreach ($branches['backend'] ?? [] as $branch)
+                        <option value="{{ $branch }}" @selected($backend === $branch)>{{ $branch }}</option>
+                    @endforeach
+                </select>
+            </div>
+            <div class="dp-field">
+                <label for="dp-frontend">Frontend (dentelo-web)</label>
+                <select id="dp-frontend" class="dp-input" wire:model="frontend">
+                    @foreach ($branches['frontend'] ?? [] as $branch)
+                        <option value="{{ $branch }}" @selected($frontend === $branch)>{{ $branch }}</option>
+                    @endforeach
+                </select>
+            </div>
+            <div class="dp-field">
+                <label for="dp-parser">Parser</label>
+                <select id="dp-parser" class="dp-input" wire:model="parser">
+                    @foreach ($branches['parser'] ?? [] as $branch)
+                        <option value="{{ $branch }}" @selected($parser === $branch)>{{ $branch }}</option>
+                    @endforeach
+                </select>
+            </div>
+        </div>
+
+        @if ($selected)
+            <div class="dp-links">
+                <a href="{{ $selected['api'] }}/login" target="_blank" rel="noopener">API: {{ $selected['api'] }}/login</a>
+                <a href="{{ $selected['front'] }}" target="_blank" rel="noopener">Front: {{ $selected['front'] }}</a>
+            </div>
+        @endif
+
+        <div class="dp-actions">
+            <button type="button" class="dp-btn dp-btn-primary" wire:click="deploy" wire:loading.attr="disabled" wire:target="deploy">
+                <span wire:loading.remove wire:target="deploy">Deploy</span>
+                <span wire:loading wire:target="deploy">Запуск тестов…</span>
+            </button>
+            <span style="font-size:12px;color:#8b93a7">Deploy сначала прогоняет тесты (backend phpunit + frontend checks); при падении тестов деплой не запускается. Тесты и их логи — в истории ниже.</span>
+        </div>
+
+        @if ($error)
+            <div class="dp-alert dp-alert-err">{{ $error }}</div>
+        @endif
+        @if ($notice)
+            <div class="dp-alert dp-alert-ok">{{ $notice }}</div>
+        @endif
     </div>
 
-    @if ($tab === 'deploy')
-        <div class="dp-card">
-            <div class="dp-grid4">
-                <div class="dp-field">
-                    <label for="dp-env">Environment</label>
-                    <select id="dp-env" class="dp-input" wire:model.live="env">
-                        @foreach ($apps as $app)
-                            <option value="{{ $app['name'] }}">{{ $app['name'] }}</option>
-                        @endforeach
-                    </select>
-                </div>
-                <div class="dp-field">
-                    <label for="dp-backend">Backend (Dentelo)</label>
-                    <select id="dp-backend" class="dp-input" wire:model="backend">
-                        @foreach ($branches['backend'] ?? [] as $branch)
-                            <option value="{{ $branch }}" @selected($backend === $branch)>{{ $branch }}</option>
-                        @endforeach
-                    </select>
-                </div>
-                <div class="dp-field">
-                    <label for="dp-frontend">Frontend (dentelo-web)</label>
-                    <select id="dp-frontend" class="dp-input" wire:model="frontend">
-                        @foreach ($branches['frontend'] ?? [] as $branch)
-                            <option value="{{ $branch }}" @selected($frontend === $branch)>{{ $branch }}</option>
-                        @endforeach
-                    </select>
-                </div>
-                <div class="dp-field">
-                    <label for="dp-parser">Parser</label>
-                    <select id="dp-parser" class="dp-input" wire:model="parser">
-                        @foreach ($branches['parser'] ?? [] as $branch)
-                            <option value="{{ $branch }}" @selected($parser === $branch)>{{ $branch }}</option>
-                        @endforeach
-                    </select>
-                </div>
+    <div class="dp-card dp-section">
+        <div class="dp-card-head">
+            <h2>Текущий deploy</h2>
+            <span class="dp-badge {{ $pipelineStatus ?: $deploymentStatus }}">{{ $pipelineStatus ?: ($deploymentStatus ?: '—') }}</span>
+        </div>
+        @if ($pipeline || $deployment)
+            <div class="dp-meta">
+                pipeline: {{ $pipeline ?: '—' }} · tests: <span class="dp-badge {{ $testStatus }}">{{ $testStatus ?: '—' }}</span>
+                @if ($tag) · tag: {{ $tag }} @endif
+                @if ($deployment) · deployment: {{ $deployment }} @endif
             </div>
+        @endif
+        @if ($testRun)
+            <a class="dp-link dp-log-link" href="{{ route('deploy-panel.test-log', $testRun) }}" target="_blank" rel="noopener">полный лог тестов ↗</a>
+        @endif
+        <pre class="dp-log">{{ $pipelineLog ?: ($deploymentLog ?: '—') }}</pre>
+    </div>
 
-            @if ($selected)
-                <div class="dp-links">
-                    <a href="{{ $selected['api'] }}/login" target="_blank" rel="noopener">API: {{ $selected['api'] }}/login</a>
-                    <a href="{{ $selected['front'] }}" target="_blank" rel="noopener">Front: {{ $selected['front'] }}</a>
-                </div>
-            @endif
-
-            <div class="dp-actions">
-                <button type="button" class="dp-btn dp-btn-primary" wire:click="deploy" wire:loading.attr="disabled" wire:target="deploy">
-                    <span wire:loading.remove wire:target="deploy">Deploy</span>
-                    <span wire:loading wire:target="deploy">Queueing…</span>
-                </button>
-                <button type="button" class="dp-btn" wire:click="runTests" wire:loading.attr="disabled" wire:target="runTests">
-                    <span wire:loading.remove wire:target="runTests">Прогнать тесты</span>
-                    <span wire:loading wire:target="runTests">Starting…</span>
-                </button>
-                <span style="font-size:12px;color:#8b93a7">Deploy ставит refs и запускает сборку; тесты идут отдельно и не деплоят.</span>
-            </div>
-
-            @if ($error)
-                <div class="dp-alert dp-alert-err">{{ $error }}</div>
-            @endif
-            @if ($notice)
-                <div class="dp-alert dp-alert-ok">{{ $notice }}</div>
-            @endif
+    <div class="dp-card dp-section">
+        <div class="dp-card-head" style="margin-bottom:10px">
+            <h2>Deploy history</h2>
+            <span class="dp-meta" style="margin:0">последние {{ count($history) }}</span>
         </div>
-
-        <div class="dp-grid2">
-            <div class="dp-card">
-                <div class="dp-card-head">
-                    <h2>Deployment</h2>
-                    <span class="dp-badge {{ $deploymentStatus }}">{{ $deploymentStatus ?: '—' }}</span>
-                </div>
-                @if ($deployment)
-                    <div class="dp-meta">{{ $deployment }}</div>
-                @endif
-                <pre class="dp-log">{{ $deploymentLog ?: '—' }}</pre>
-            </div>
-
-            <div class="dp-card">
-                <div class="dp-card-head">
-                    <h2>Tests</h2>
-                    <span class="dp-badge {{ $testStatus }}">{{ $testStatus ?: '—' }}</span>
-                </div>
-                @if ($testRun)
-                    <div class="dp-meta">{{ $testRun }}</div>
-                @endif
-                <pre class="dp-log">{{ $testLog ?: '—' }}</pre>
-            </div>
-        </div>
-    @endif
-
-    @if ($tab === 'history')
-        <div class="dp-card">
-            <div class="dp-card-head" style="margin-bottom:10px"><h2>Deploy history</h2><span class="dp-meta" style="margin:0">последние {{ count($history) }}</span></div>
-            <table class="dp-table">
-                <thead>
-                    <tr><th>Когда</th><th>Env</th><th>Backend</th><th>Frontend</th><th>Parser</th><th>API</th><th>Front</th><th>Tag</th><th>Статус</th><th>Deployment</th></tr>
-                </thead>
-                <tbody>
-                    @forelse ($history as $row)
-                        <tr>
-                            <td>{{ !empty($row['ts']) ? date('Y-m-d H:i', $row['ts']) : '' }}</td>
-                            <td>{{ $row['env'] ?? '' }}</td>
-                            <td class="mono">{{ $row['backend'] ?? '' }}</td>
-                            <td class="mono">{{ $row['frontend'] ?? '' }}</td>
-                            <td class="mono">{{ $row['parser'] ?? '' }}</td>
-                            <td>@if (!empty($urls[$row['env']]['api']))<a class="dp-link" href="{{ $urls[$row['env']]['api'] }}/login" target="_blank" rel="noopener">API ↗</a>@endif</td>
-                            <td>@if (!empty($urls[$row['env']]['front']))<a class="dp-link" href="{{ $urls[$row['env']]['front'] }}" target="_blank" rel="noopener">Front ↗</a>@endif</td>
-                            <td class="mono">{{ $row['tag'] ?? '' }}</td>
-                            <td><span class="dp-badge {{ $row['status'] ?? '' }}">{{ $row['status'] ?? '' }}</span></td>
-                            <td class="mono">{{ $row['deployment'] ?? '' }}</td>
-                        </tr>
-                    @empty
-                        <tr><td colspan="10" style="color:#8b93a7">Пока пусто — сделай деплой.</td></tr>
-                    @endforelse
-                </tbody>
-            </table>
-        </div>
-    @endif
-
-    @if ($tab === 'tests')
-        <div class="dp-card">
-            <div class="dp-card-head" style="margin-bottom:10px"><h2>Test runs</h2><span class="dp-meta" style="margin:0">последние {{ count($tests) }}</span></div>
-            <table class="dp-table">
-                <thead>
-                    <tr><th>Когда</th><th>Backend</th><th>Frontend</th><th>Parser</th><th>Статус</th><th>Run</th><th>Лог</th></tr>
-                </thead>
-                <tbody>
-                    @forelse ($tests as $row)
-                        <tr>
-                            <td>{{ !empty($row['started']) ? date('Y-m-d H:i', strtotime($row['started'])) : '' }}</td>
-                            <td class="mono">{{ $row['backend'] ?? '' }}</td>
-                            <td class="mono">{{ $row['frontend'] ?? '' }}</td>
-                            <td class="mono">{{ $row['parser'] ?? '' }}</td>
-                            <td><span class="dp-badge {{ $row['status'] ?? '' }}">{{ $row['status'] ?? '' }}</span></td>
-                            <td class="mono">{{ $row['run'] ?? '' }}</td>
-                            <td><a class="dp-link" href="{{ route('deploy-panel.test-log', $row['run']) }}" target="_blank" rel="noopener">полный лог ↗</a> <span class="mono" style="font-size:11px">{{ !empty($row['log_size']) ? ($row['log_size'] < 1024 ? $row['log_size'] . ' B' : round($row['log_size'] / 1024) . ' KB') : '' }}</span></td>
-                        </tr>
-                    @empty
-                        <tr><td colspan="7" style="color:#8b93a7">Пока пусто — прогони тесты.</td></tr>
-                    @endforelse
-                </tbody>
-            </table>
-        </div>
-
-        <div class="dp-card" style="margin-top:16px">
-            <div class="dp-card-head"><h2>Test log</h2></div>
-            <div class="dp-meta">Полный лог каждого прогона открывается ссылкой «полный лог ↗» в таблице — отдельной страницей, без ограничения на размер.</div>
-        </div>
-    @endif
+        <table class="dp-table">
+            <thead>
+                <tr><th>Когда</th><th>Env</th><th>Backend</th><th>Frontend</th><th>Parser</th><th>API</th><th>Front</th><th>Tag</th><th>Тесты</th><th>Deploy</th><th>Deployment</th></tr>
+            </thead>
+            <tbody>
+                @forelse ($history as $row)
+                    <tr>
+                        <td>{{ !empty($row['ts']) ? date('Y-m-d H:i', $row['ts']) : '' }}</td>
+                        <td>{{ $row['env'] ?? '' }}</td>
+                        <td class="mono">{{ $row['backend'] ?? '' }}</td>
+                        <td class="mono">{{ $row['frontend'] ?? '' }}</td>
+                        <td class="mono">{{ $row['parser'] ?? '' }}</td>
+                        <td>@if (!empty($urls[$row['env']]['api']))<a class="dp-link" href="{{ $urls[$row['env']]['api'] }}/login" target="_blank" rel="noopener">API ↗</a>@endif</td>
+                        <td>@if (!empty($urls[$row['env']]['front']))<a class="dp-link" href="{{ $urls[$row['env']]['front'] }}" target="_blank" rel="noopener">Front ↗</a>@endif</td>
+                        <td class="mono">{{ $row['tag'] ?? '' }}</td>
+                        <td>
+                            <span class="dp-badge {{ $row['test_status'] ?? '' }}">{{ $row['test_status'] ?? '—' }}</span>
+                            @if (!empty($row['test_run']))
+                                <a class="dp-link dp-log-link" href="{{ route('deploy-panel.test-log', $row['test_run']) }}" target="_blank" rel="noopener">лог ↗</a>
+                            @endif
+                        </td>
+                        <td><span class="dp-badge {{ $row['status'] ?? '' }}">{{ $row['status'] ?? '' }}</span></td>
+                        <td class="mono">{{ !empty($row['deployment']) ? $row['deployment'] : '—' }}</td>
+                    </tr>
+                @empty
+                    <tr><td colspan="11" style="color:#8b93a7">Пока пусто — сделай деплой.</td></tr>
+                @endforelse
+            </tbody>
+        </table>
+    </div>
 </div>

@@ -19,13 +19,17 @@ $CONFIG = [
     'apps' => [
         'beta' => [
             'uuid' => 'bnyhcjkqt6wssuzqbypk1cee',
-            'api' => 'http://116.202.179.95:8281',
-            'front' => 'http://116.202.179.95:8282',
+            'api' => 'https://preprod.dentelo.fr',
+            'front' => 'https://dev.dentelo.fr',
+            'domains' => ['api' => 'preprod.dentelo.fr', 'front' => 'dev.dentelo.fr'],
+            'refs' => ['backend' => 'beta', 'frontend' => 'preprod', 'parser' => 'master'],
         ],
         'beta1' => [
             'uuid' => 'snjn6mlxq0eyhf3odyiodzbz',
             'api' => 'http://116.202.179.95:8181',
             'front' => 'http://116.202.179.95:8182',
+            'domains' => ['api' => '', 'front' => ''],
+            'refs' => ['backend' => 'master', 'frontend' => 'master', 'parser' => 'master'],
         ],
     ],
 ];
@@ -51,6 +55,159 @@ function json_out(array $data, int $code = 200): void
     header('Cache-Control: no-store');
     echo json_encode($data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
     exit;
+}
+
+/**
+ * Public URLs and defaults per environment. The live file is outside git:
+ * /srv/deploy-panel/config/environments.yml. The repo carries an example only.
+ */
+function panel_config(): array
+{
+    static $cache = null;
+    if ($cache !== null) {
+        return $cache;
+    }
+    $candidates = [
+        PANEL_ROOT . '/config/environments.yml',
+        dirname(__DIR__) . '/deploy-panel/config/environments.example.yml',
+    ];
+    foreach ($candidates as $file) {
+        if (! is_file($file)) {
+            continue;
+        }
+        $parsed = parse_simple_yaml((string) file_get_contents($file));
+        $apps = normalize_apps(is_array($parsed['environments'] ?? null) ? $parsed['environments'] : []);
+        if ($apps !== []) {
+            $cache = ['apps' => $apps];
+
+            return $cache;
+        }
+    }
+    global $CONFIG;
+    $cache = ['apps' => $CONFIG['apps']];
+
+    return $cache;
+}
+
+function apps_config(): array
+{
+    return panel_config()['apps'];
+}
+
+/** Minimal YAML for the environments file: nested maps, scalar values, comments. */
+function parse_simple_yaml(string $text): array
+{
+    $data = [];
+    $stack = [];
+    foreach (preg_split('/\R/', $text) ?: [] as $line) {
+        if (trim($line) === '' || str_starts_with(ltrim($line), '#')) {
+            continue;
+        }
+        $indent = strlen($line) - strlen(ltrim($line, " \t"));
+        $line = trim($line);
+        if (! preg_match('/^([^:]+):(.*)$/', $line, $m)) {
+            continue;
+        }
+        $key = trim($m[1]);
+        $raw = trim($m[2]);
+        while ($stack !== [] && end($stack)[0] >= $indent) {
+            array_pop($stack);
+        }
+        $target = &$data;
+        foreach ($stack as [, $pathKey]) {
+            if (! isset($target[$pathKey]) || ! is_array($target[$pathKey])) {
+                $target[$pathKey] = [];
+            }
+            $target = &$target[$pathKey];
+        }
+        if ($raw === '') {
+            $target[$key] = [];
+            $stack[] = [$indent, $key];
+        } else {
+            $target[$key] = parse_yaml_scalar($raw);
+        }
+        unset($target);
+    }
+
+    return $data;
+}
+
+function parse_yaml_scalar(string $raw)
+{
+    if (preg_match('/^"(.*)"$/s', $raw, $m) || preg_match("/^'(.*)'$/s", $raw, $m)) {
+        return $m[1];
+    }
+    if ($raw === 'null' || $raw === '~') {
+        return null;
+    }
+    if ($raw === 'true') {
+        return true;
+    }
+    if ($raw === 'false') {
+        return false;
+    }
+    if (preg_match('/^-?\d+$/', $raw)) {
+        return (int) $raw;
+    }
+
+    return $raw;
+}
+
+function normalize_apps(array $environments): array
+{
+    $apps = [];
+    foreach ($environments as $name => $meta) {
+        if (! is_array($meta)) {
+            continue;
+        }
+        $uuid = (string) ($meta['app_uuid'] ?? $meta['uuid'] ?? '');
+        if ($uuid === '') {
+            continue;
+        }
+        $domains = is_array($meta['domains'] ?? null) ? $meta['domains'] : [];
+        $refs = is_array($meta['refs'] ?? null) ? $meta['refs'] : [];
+        $apps[(string) $name] = [
+            'name' => (string) $name,
+            'uuid' => $uuid,
+            'api' => rtrim((string) ($meta['api_url'] ?? $meta['api'] ?? ''), '/'),
+            'front' => rtrim((string) ($meta['front_url'] ?? $meta['front'] ?? ''), '/'),
+            'domains' => [
+                'api' => (string) ($domains['api'] ?? ''),
+                'front' => (string) ($domains['front'] ?? ''),
+            ],
+            'refs' => [
+                'backend' => (string) ($refs['backend'] ?? 'master'),
+                'frontend' => (string) ($refs['frontend'] ?? 'master'),
+                'parser' => (string) ($refs['parser'] ?? 'master'),
+            ],
+            'api_port' => (int) ($meta['api_port'] ?? 0),
+            'front_port' => (int) ($meta['front_port'] ?? 0),
+        ];
+    }
+
+    return $apps;
+}
+
+/** URL env values written to the application on every deploy. */
+function panel_url_envs(array $app): array
+{
+    $api = rtrim((string) ($app['api'] ?? ''), '/');
+    $front = rtrim((string) ($app['front'] ?? ''), '/');
+    $out = [];
+    if ($api !== '') {
+        $nextApi = preg_match('#/api$#', $api) ? $api : $api . '/api';
+        $host = (string) (parse_url($api, PHP_URL_HOST) ?: '');
+        $out[] = ['APP_URL', $api, false, true];
+        $out[] = ['NEXT_PUBLIC_API_URL', $nextApi, true, false];
+        if ($host !== '') {
+            $out[] = ['NEXT_PUBLIC_IMAGE_HOSTNAME', $host, true, false];
+        }
+    }
+    if ($front !== '') {
+        $out[] = ['FRONTEND_URL', $front, false, true];
+    }
+
+    return $out;
 }
 
 function coolify(string $method, string $path, ?array $body = null): array
@@ -91,6 +248,22 @@ function set_env(string $appUuid, string $key, string $value, bool $buildtime, b
         'is_buildtime' => $buildtime,
         'is_runtime' => $runtime,
     ]);
+}
+
+function set_env_or_create(string $appUuid, string $key, string $value, bool $buildtime, bool $runtime): array
+{
+    $result = set_env($appUuid, $key, $value, $buildtime, $runtime);
+    if ((int) $result[0] === 404) {
+        $result = coolify('POST', '/applications/' . rawurlencode($appUuid) . '/envs', [
+            'key' => $key,
+            'value' => $value,
+            'is_preview' => false,
+            'is_buildtime' => $buildtime,
+            'is_runtime' => $runtime,
+        ]);
+    }
+
+    return $result;
 }
 
 function valid_ref(string $ref): bool
@@ -169,23 +342,62 @@ const DEPLOYS_LOG = PANEL_ROOT . '/deploys.jsonl';
 
 function record_deploy(string $env, string $app, array $refs, string $tag, string $deployment): void
 {
+    record_deploy_row($env, $app, $refs, $tag, $deployment);
+}
+
+function record_deploy_row(
+    string $env,
+    string $app,
+    array $refs,
+    string $tag,
+    string $deployment,
+    string $pipeline = '',
+    string $testRun = '',
+    string $testStatus = '',
+    string $status = 'queued',
+    string $error = ''
+): void {
     $row = [
         'ts' => time(),
         'env' => $env,
         'app' => $app,
         'tag' => $tag,
         'deployment' => $deployment,
+        'pipeline' => $pipeline,
+        'test_run' => $testRun,
+        'test_status' => $testStatus,
         'backend' => $refs['backend'] ?? '',
         'frontend' => $refs['frontend'] ?? '',
         'parser' => $refs['parser'] ?? '',
-        'status' => 'queued',
+        'status' => $status,
     ];
+    if ($error !== '') {
+        $row['error'] = $error;
+    }
     @file_put_contents(DEPLOYS_LOG, json_encode($row, JSON_UNESCAPED_SLASHES) . "\n", FILE_APPEND | LOCK_EX);
 }
 
-function record_deploy_status(string $deployment, string $status): void
+function record_deploy_status(string $deployment, string $status, string $pipeline = ''): void
 {
     $row = ['ts' => time(), 'status_ts' => time(), 'deployment' => $deployment, 'status' => $status];
+    if ($pipeline !== '') {
+        $row['pipeline'] = $pipeline;
+    }
+    @file_put_contents(DEPLOYS_LOG, json_encode($row, JSON_UNESCAPED_SLASHES) . "\n", FILE_APPEND | LOCK_EX);
+}
+
+function record_pipeline_result(string $pipeline, string $status, string $testStatus, string $error = ''): void
+{
+    $row = [
+        'ts' => time(),
+        'status_ts' => time(),
+        'pipeline' => $pipeline,
+        'status' => $status,
+        'test_status' => $testStatus,
+    ];
+    if ($error !== '') {
+        $row['error'] = $error;
+    }
     @file_put_contents(DEPLOYS_LOG, json_encode($row, JSON_UNESCAPED_SLASHES) . "\n", FILE_APPEND | LOCK_EX);
 }
 
@@ -197,10 +409,16 @@ function deploy_history(int $limit = 50): array
     $rows = [];
     foreach (file(DEPLOYS_LOG, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $line) {
         $row = json_decode($line, true);
-        if (!is_array($row) || empty($row['deployment'])) {
+        if (!is_array($row)) {
             continue;
         }
-        $id = $row['deployment'];
+        $id = (string) ($row['pipeline'] ?? '');
+        if ($id === '') {
+            $id = (string) ($row['deployment'] ?? '');
+        }
+        if ($id === '') {
+            continue;
+        }
         $rows[$id] = array_merge($rows[$id] ?? [], $row);
     }
     $out = array_values($rows);
@@ -218,6 +436,95 @@ function deploy_status(string $deployment): ?string
     }
 
     return null;
+}
+
+function pipeline_for_deployment(string $deployment): string
+{
+    foreach (deploy_history(500) as $row) {
+        if (($row['deployment'] ?? '') === $deployment && ! empty($row['pipeline'])) {
+            return (string) $row['pipeline'];
+        }
+    }
+
+    return '';
+}
+
+function pipeline_row(string $pipeline): ?array
+{
+    foreach (deploy_history(500) as $row) {
+        if (($row['pipeline'] ?? '') === $pipeline) {
+            return $row;
+        }
+    }
+
+    return null;
+}
+
+function pipeline_status(string $pipeline): array
+{
+    $row = pipeline_row($pipeline);
+    if ($row === null) {
+        return ['ok' => false, 'error' => 'Pipeline not found'];
+    }
+    $testRun = (string) ($row['test_run'] ?? '');
+    $test = $testRun !== '' ? test_status($testRun) : ['status' => '', 'log' => ''];
+    $deployment = (string) ($row['deployment'] ?? '');
+    $log = (string) ($test['log'] ?? '');
+    if ($deployment !== '') {
+        $deployLog = deployment_logs($deployment);
+        if ($deployLog !== '') {
+            $log = $deployLog;
+        }
+    }
+
+    return [
+        'ok' => true,
+        'status' => (string) ($row['status'] ?? ''),
+        'test_status' => (string) ($row['test_status'] ?? ($test['status'] ?? '')),
+        'test_run' => $testRun,
+        'deployment' => $deployment,
+        'tag' => (string) ($row['tag'] ?? ''),
+        'error' => (string) ($row['error'] ?? ''),
+        'log' => $log,
+    ];
+}
+
+/** Set refs/tag/public URLs and trigger the Coolify deploy. Called by the tests pipeline. */
+function perform_deploy(string $env, array $refs, string $tag, string $pipeline, string $testRun): array
+{
+    $apps = apps_config();
+    if (! isset($apps[$env])) {
+        return ['ok' => false, 'error' => 'Unknown environment'];
+    }
+    $app = $apps[$env];
+    $uuid = (string) $app['uuid'];
+    $values = [
+        ['BACKEND_REF', $refs['backend'], true, false],
+        ['FRONTEND_REF', $refs['frontend'], true, false],
+        ['PARSER_REF', $refs['parser'], true, false],
+        ['RELEASE_TAG', $tag, true, true],
+    ];
+    foreach (panel_url_envs($app) as $item) {
+        $values[] = $item;
+    }
+    $errors = [];
+    foreach ($values as [$key, $value, $buildtime, $runtime]) {
+        [$code, $data, $raw] = set_env_or_create($uuid, $key, (string) $value, (bool) $buildtime, (bool) $runtime);
+        if ($code < 200 || $code >= 300) {
+            $errors[] = $key . ': HTTP ' . $code . ' ' . ($data['message'] ?? mb_substr($raw, 0, 200));
+        }
+    }
+    if ($errors !== []) {
+        return ['ok' => false, 'error' => implode('; ', $errors)];
+    }
+    [$code, $data, $raw] = coolify('POST', '/deploy', ['uuid' => $uuid]);
+    $deployment = $data['deployments'][0]['deployment_uuid'] ?? null;
+    if ($code < 200 || $code >= 300 || ! $deployment) {
+        return ['ok' => false, 'error' => 'Deploy failed: HTTP ' . $code . ' ' . mb_substr($raw, 0, 300)];
+    }
+    record_deploy_row($env, $uuid, $refs, $tag, (string) $deployment, $pipeline, $testRun, 'passed', 'queued');
+
+    return ['ok' => true, 'deployment' => (string) $deployment, 'tag' => $tag];
 }
 
 function app_env_refs(string $uuid): array
@@ -252,10 +559,9 @@ function app_env_refs(string $uuid): array
 
 function current_deploys(): array
 {
-    global $CONFIG;
     $history = deploy_history(500);
     $current = [];
-    foreach ($CONFIG['apps'] as $name => $meta) {
+    foreach (apps_config() as $name => $meta) {
         $lastFinished = null;
         $lastAny = null;
         foreach ($history as $row) {
@@ -320,7 +626,7 @@ function refresh_active_deploys(): void
         if ($code === 200 && is_array($data)) {
             $new = (string) ($data['status'] ?? '');
             if ($new !== '' && $new !== $status) {
-                record_deploy_status($id, $new);
+                record_deploy_status($id, $new, (string) ($row['pipeline'] ?? ''));
             }
         }
     }
@@ -328,12 +634,15 @@ function refresh_active_deploys(): void
 
 function overview(): array
 {
-    global $CONFIG;
     refresh_active_deploys();
 
     $urls = [];
-    foreach ($CONFIG['apps'] as $name => $meta) {
-        $urls[$name] = ['api' => $meta['api'], 'front' => $meta['front']];
+    foreach (apps_config() as $name => $meta) {
+        $urls[$name] = [
+            'api' => $meta['api'],
+            'front' => $meta['front'],
+            'domains' => $meta['domains'] ?? [],
+        ];
     }
 
     return [
