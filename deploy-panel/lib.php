@@ -298,8 +298,31 @@ function tests_history(int $limit = 30): array
     return array_slice($out, 0, $limit);
 }
 
+function refresh_active_deploys(): void
+{
+    foreach (deploy_history(20) as $row) {
+        $status = (string) ($row['status'] ?? '');
+        if (! in_array($status, ['queued', 'in_progress', 'running'], true)) {
+            continue;
+        }
+        $id = (string) ($row['deployment'] ?? '');
+        if (! preg_match('/^[a-z0-9]{10,40}$/', $id)) {
+            continue;
+        }
+        [$code, $data] = coolify('GET', '/deployments/' . rawurlencode($id));
+        if ($code === 200 && is_array($data)) {
+            $new = (string) ($data['status'] ?? '');
+            if ($new !== '' && $new !== $status) {
+                record_deploy_status($id, $new);
+            }
+        }
+    }
+}
+
 function overview(): array
 {
+    refresh_active_deploys();
+
     return [
         'current' => current_deploys(),
         'history' => deploy_history(50),
