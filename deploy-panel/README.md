@@ -1,0 +1,68 @@
+# Deploy panel bridge
+
+Host-side JSON service behind the Coolify page `/deploy-panel`. The Coolify container reaches it at
+`http://172.17.0.1:8092`; it never listens on the public interface.
+
+The code lives in this repository (`deploy-panel/`) and is served through symlinks, so a
+`git pull` on the server updates the bridge without touching `/srv/deploy-panel` files by hand.
+Runtime data stays in `/srv/deploy-panel` (not in git):
+
+| Path | Purpose |
+|---|---|
+| `/srv/deploy-panel/runs/<id>/` | test runs: `repo/`, `test.log`, `status`, `meta.json` |
+| `/srv/deploy-panel/cache/git/*.git` | bare mirrors used for branch lists |
+| `/srv/deploy-panel/cache/branches.json` | branch-list cache |
+| `/srv/deploy-panel/deploys.jsonl` | deploy history written by the bridge |
+| `/srv/deploy-panel/PASSWORD` | HTTP Basic password for the bridge |
+| `/srv/deploy-panel/auth.php` | `password_hash` for the password above |
+
+## Endpoints
+
+| Endpoint | Purpose |
+|---|---|
+| `GET ?api=apps` | environments and their app UUIDs/URLs |
+| `GET ?api=branches` | branches of `Dentelo`, `dentelo-web`, `parser` (by last commit, newest first) |
+| `GET ?api=overview` | current deploy per environment, deploy history, test history |
+| `POST ?api=deploy` | set refs + `RELEASE_TAG`, queue the deploy, record it |
+| `GET ?api=deployment&id=...` | deployment status and log tail |
+| `POST ?api=test` | run PHPUnit + frontend checks for the selected refs |
+| `GET ?api=test_status&id=...` | test status and log tail |
+
+## Server setup (one time)
+
+```bash
+sudo mkdir -p /srv/deploy-panel/{runs,cache}
+sudo ln -sfn /data/coolify/app/deploy-panel/lib.php              /srv/deploy-panel/lib.php
+sudo ln -sfn /data/coolify/app/deploy-panel/public/index.php     /srv/deploy-panel/public/index.php
+sudo ln -sfn /data/coolify/app/deploy-panel/run-tests.sh         /srv/deploy-panel/run-tests.sh
+sudo ln -sfn /data/coolify/app/deploy-panel/refresh-branches.sh  /srv/deploy-panel/refresh-branches.sh
+```
+
+systemd unit `deploy-panel.service`:
+
+```
+[Service]
+User=root
+Environment=PHP_CLI_SERVER_WORKERS=4
+ExecStart=/usr/bin/php -S 172.17.0.1:8092 -t /srv/deploy-panel/public
+```
+
+cron `/etc/cron.d/deploy-panel-branches`:
+
+```
+*/5 * * * * root /srv/deploy-panel/refresh-branches.sh >/dev/null 2>&1
+```
+
+The Coolify page reads the bridge password from `storage/app/deploy-panel-password` (mode 600,
+owner 9999); copy it from `/srv/deploy-panel/PASSWORD` when it changes.
+
+## Development
+
+Edit this directory in the local clone, commit, push, then on the server:
+
+```bash
+sudo git -C /data/coolify/app pull --ff-only fork dentelo
+sudo docker exec -u 9999 coolify php artisan view:clear
+```
+
+PHP is read per request (no opcache), so no service restart is needed for PHP/Blade changes.
