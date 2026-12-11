@@ -284,6 +284,12 @@ function tests_history(int $limit = 30): array
     foreach (glob(RUNS_DIR . '/*', GLOB_ONLYDIR) ?: [] as $dir) {
         $id = basename($dir);
         $meta = json_decode((string) @file_get_contents($dir . '/meta.json'), true) ?: [];
+        if (empty($meta['backend']) || empty($meta['frontend']) || empty($meta['parser'])) {
+            $head = (string) @file_get_contents($dir . '/test.log', false, null, 0, 4096);
+            if (preg_match('/backend=(\S+)\s+frontend=(\S+)\s+parser=(\S+)/', $head, $m)) {
+                $meta += ['backend' => $m[1], 'frontend' => $m[2], 'parser' => $m[3]];
+            }
+        }
         $out[] = [
             'run' => $id,
             'status' => trim((string) @file_get_contents($dir . '/status')) ?: 'unknown',

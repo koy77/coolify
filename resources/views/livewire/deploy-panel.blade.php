@@ -233,7 +233,7 @@
                             <td class="mono">{{ $row['parser'] ?? '' }}</td>
                             <td><span class="dp-badge {{ $row['status'] ?? '' }}">{{ $row['status'] ?? '' }}</span></td>
                             <td class="mono">{{ $row['run'] ?? '' }}</td>
-                            <td><a class="dp-link" href="{{ route('deploy-panel.test-log', $row['run']) }}" target="_blank" rel="noopener">полный лог ↗</a> <span class="mono" style="font-size:11px">{{ !empty($row['log_size']) ? round($row['log_size'] / 1024) . ' KB' : '' }}</span></td>
+                            <td><a class="dp-link" href="{{ route('deploy-panel.test-log', $row['run']) }}" target="_blank" rel="noopener">полный лог ↗</a> <span class="mono" style="font-size:11px">{{ !empty($row['log_size']) ? ($row['log_size'] < 1024 ? $row['log_size'] . ' B' : round($row['log_size'] / 1024) . ' KB') : '' }}</span></td>
                         </tr>
                     @empty
                         <tr><td colspan="7" style="color:#8b93a7">Пока пусто — прогони тесты.</td></tr>
