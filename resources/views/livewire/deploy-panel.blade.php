@@ -34,7 +34,7 @@
         .dp-badge.finished, .dp-badge.passed { color: #1f8a50; border-color: rgba(47,191,113,.35); }
         .dp-badge.failed, .dp-badge.cancelled, .dp-badge.tests_failed, .dp-badge.deploy_failed { color: #c22a2f; border-color: rgba(229,72,77,.35); }
         .dp-meta { margin-top: 8px; font: 12px/1.5 ui-monospace, monospace; color: #8b93a7; word-break: break-word; }
-        .dp-log { margin: 12px 0 0; padding: 12px; background: #0b0d11; color: #c8ceda; border-radius: 8px; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; height: 280px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
+        .dp-log { margin: 12px 0 0; padding: 12px; background: #0b0d11; color: #c8ceda; border-radius: 8px; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; height: 560px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
         .dp-section { margin-top: 16px; }
         .dp-table { width: 100%; border-collapse: collapse; font-size: 12px; }
         .dp-table th { text-align: left; font-weight: 600; color: #8b93a7; padding: 8px 10px; border-bottom: 1px solid rgba(0,0,0,.08); white-space: nowrap; }
