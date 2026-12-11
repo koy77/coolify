@@ -291,6 +291,7 @@ function tests_history(int $limit = 30): array
             'backend' => $meta['backend'] ?? '',
             'frontend' => $meta['frontend'] ?? '',
             'parser' => $meta['parser'] ?? '',
+            'log_size' => is_file($dir . '/test.log') ? (int) filesize($dir . '/test.log') : 0,
         ];
     }
     usort($out, fn (array $a, array $b): int => strcmp((string) $b['started'], (string) $a['started']));
@@ -321,12 +322,19 @@ function refresh_active_deploys(): void
 
 function overview(): array
 {
+    global $CONFIG;
     refresh_active_deploys();
+
+    $urls = [];
+    foreach ($CONFIG['apps'] as $name => $meta) {
+        $urls[$name] = ['api' => $meta['api'], 'front' => $meta['front']];
+    }
 
     return [
         'current' => current_deploys(),
         'history' => deploy_history(50),
         'tests' => tests_history(30),
+        'urls' => $urls,
     ];
 }
 
@@ -364,4 +372,23 @@ function test_status(string $id): array
     $log = (string) preg_replace('/\x1b\[[0-9;]*[A-Za-z]/', '', $log);
 
     return ['status' => $status !== '' ? $status : 'unknown', 'log' => $log];
+}
+
+function test_log(string $id): string
+{
+    if (!preg_match('/^[a-f0-9]{8,24}$/', $id)) {
+        return '';
+    }
+    $path = RUNS_DIR . '/' . $id . '/test.log';
+    if (! is_file($path)) {
+        return '';
+    }
+    $max = 2 * 1024 * 1024;
+    if ((int) filesize($path) > $max) {
+        $raw = (string) shell_exec('tail -c ' . $max . ' ' . escapeshellarg($path) . ' 2>/dev/null');
+    } else {
+        $raw = (string) file_get_contents($path);
+    }
+
+    return (string) preg_replace('/\x1b\[[0-9;]*[A-Za-z]/', '', $raw);
 }

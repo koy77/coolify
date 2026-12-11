@@ -140,6 +140,14 @@ if ($api !== null) {
         json_out(['ok' => true] + test_status($id));
     }
 
+    if ($api === 'test_log') {
+        $id = (string) ($_GET['id'] ?? '');
+        if (! preg_match('/^[a-f0-9]{8,24}$/', $id)) {
+            json_out(['ok' => false, 'error' => 'Invalid run id'], 400);
+        }
+        json_out(['ok' => true, 'run' => $id, 'log' => test_log($id)]);
+    }
+
     json_out(['ok' => false, 'error' => 'Unknown API method'], 404);
 }
 ?><!doctype html>

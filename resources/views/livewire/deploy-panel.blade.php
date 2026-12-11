@@ -44,6 +44,10 @@
         .dp-table td { padding: 8px 10px; border-bottom: 1px solid rgba(0,0,0,.05); vertical-align: top; }
         html.dark .dp-table td { border-color: rgba(255,255,255,.05); }
         .dp-table .mono { font-family: ui-monospace, monospace; color: #8b93a7; }
+        .dp-link { color: #2563eb; text-decoration: none; white-space: nowrap; }
+        .dp-link:hover { text-decoration: underline; }
+        .dp-linkbtn { padding: 0; border: 0; background: transparent; color: #2563eb; font: inherit; cursor: pointer; }
+        .dp-linkbtn:hover { text-decoration: underline; }
         @media (max-width: 900px) { .dp-grid4 { grid-template-columns: 1fr 1fr; } .dp-grid2 { grid-template-columns: 1fr; } }
     </style>
 
@@ -78,6 +82,12 @@
                 @endif
                 @if (!empty($envRefs))
                     <div class="dp-meta">env сейчас: backend {{ $envRefs['BACKEND_REF'] ?? '—' }} · frontend {{ $envRefs['FRONTEND_REF'] ?? '—' }} · parser {{ $envRefs['PARSER_REF'] ?? '—' }}</div>
+                @endif
+                @if (!empty($urls[$envName]))
+                    <div class="dp-links" style="margin-top:8px">
+                        <a class="dp-link" href="{{ $urls[$envName]['api'] }}/login" target="_blank" rel="noopener">API ↗</a>
+                        <a class="dp-link" href="{{ $urls[$envName]['front'] }}" target="_blank" rel="noopener">Front ↗</a>
+                    </div>
                 @endif
             </div>
         @endforeach
@@ -183,7 +193,7 @@
             <div class="dp-card-head" style="margin-bottom:10px"><h2>Deploy history</h2><span class="dp-meta" style="margin:0">последние {{ count($history) }}</span></div>
             <table class="dp-table">
                 <thead>
-                    <tr><th>Когда</th><th>Env</th><th>Backend</th><th>Frontend</th><th>Parser</th><th>Tag</th><th>Статус</th><th>Deployment</th></tr>
+                    <tr><th>Когда</th><th>Env</th><th>Backend</th><th>Frontend</th><th>Parser</th><th>API</th><th>Front</th><th>Tag</th><th>Статус</th><th>Deployment</th></tr>
                 </thead>
                 <tbody>
                     @forelse ($history as $row)
@@ -193,12 +203,14 @@
                             <td class="mono">{{ $row['backend'] ?? '' }}</td>
                             <td class="mono">{{ $row['frontend'] ?? '' }}</td>
                             <td class="mono">{{ $row['parser'] ?? '' }}</td>
+                            <td>@if (!empty($urls[$row['env']]['api']))<a class="dp-link" href="{{ $urls[$row['env']]['api'] }}/login" target="_blank" rel="noopener">API ↗</a>@endif</td>
+                            <td>@if (!empty($urls[$row['env']]['front']))<a class="dp-link" href="{{ $urls[$row['env']]['front'] }}" target="_blank" rel="noopener">Front ↗</a>@endif</td>
                             <td class="mono">{{ $row['tag'] ?? '' }}</td>
                             <td><span class="dp-badge {{ $row['status'] ?? '' }}">{{ $row['status'] ?? '' }}</span></td>
                             <td class="mono">{{ $row['deployment'] ?? '' }}</td>
                         </tr>
                     @empty
-                        <tr><td colspan="8" style="color:#8b93a7">Пока пусто — сделай деплой.</td></tr>
+                        <tr><td colspan="10" style="color:#8b93a7">Пока пусто — сделай деплой.</td></tr>
                     @endforelse
                 </tbody>
             </table>
@@ -210,7 +222,7 @@
             <div class="dp-card-head" style="margin-bottom:10px"><h2>Test runs</h2><span class="dp-meta" style="margin:0">последние {{ count($tests) }}</span></div>
             <table class="dp-table">
                 <thead>
-                    <tr><th>Когда</th><th>Backend</th><th>Frontend</th><th>Parser</th><th>Статус</th><th>Run</th></tr>
+                    <tr><th>Когда</th><th>Backend</th><th>Frontend</th><th>Parser</th><th>Статус</th><th>Run</th><th>Лог</th></tr>
                 </thead>
                 <tbody>
                     @forelse ($tests as $row)
@@ -221,20 +233,23 @@
                             <td class="mono">{{ $row['parser'] ?? '' }}</td>
                             <td><span class="dp-badge {{ $row['status'] ?? '' }}">{{ $row['status'] ?? '' }}</span></td>
                             <td class="mono">{{ $row['run'] ?? '' }}</td>
+                            <td><button type="button" class="dp-linkbtn" wire:click="showTestLog('{{ $row['run'] }}')">показать</button> <span class="mono" style="font-size:11px">{{ !empty($row['log_size']) ? round($row['log_size'] / 1024) . ' KB' : '' }}</span></td>
                         </tr>
                     @empty
-                        <tr><td colspan="6" style="color:#8b93a7">Пока пусто — прогони тесты.</td></tr>
+                        <tr><td colspan="7" style="color:#8b93a7">Пока пусто — прогони тесты.</td></tr>
                     @endforelse
                 </tbody>
             </table>
         </div>
 
         <div class="dp-card" style="margin-top:16px">
-            <div class="dp-card-head"><h2>Test log</h2><span class="dp-badge {{ $testStatus }}">{{ $testStatus ?: '—' }}</span></div>
-            @if ($testRun)
-                <div class="dp-meta">{{ $testRun }}</div>
-            @endif
-            <pre class="dp-log">{{ $testLog ?: '—' }}</pre>
+            <div class="dp-card-head">
+                <h2>Test log</h2>
+                @if ($selectedTestRun)
+                    <span class="dp-meta" style="margin:0">{{ $selectedTestRun }}</span>
+                @endif
+            </div>
+            <pre class="dp-log">{{ $selectedTestLog ?: 'Нажми «показать» в таблице.' }}</pre>
         </div>
     @endif
 </div>
