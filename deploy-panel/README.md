@@ -12,7 +12,8 @@ Runtime data stays in `/srv/deploy-panel` (not in git):
 | `/srv/deploy-panel/runs/<id>/` | test runs: `repo/`, `test.log`, `status`, `meta.json` |
 | `/srv/deploy-panel/cache/git/*.git` | bare mirrors used for branch lists |
 | `/srv/deploy-panel/cache/branches.json` | branch-list cache |
-| `/srv/deploy-panel/deploys.jsonl` | deploy history written by the bridge |
+| `/srv/deploy-panel/deploys.jsonl` | deploy pipeline history written by the bridge |
+| `/srv/deploy-panel/config/environments.yml` | public URLs/domains and defaults per environment (outside git) |
 | `/srv/deploy-panel/PASSWORD` | HTTP Basic password for the bridge |
 | `/srv/deploy-panel/auth.php` | `password_hash` for the password above |
 
@@ -22,20 +23,25 @@ Runtime data stays in `/srv/deploy-panel` (not in git):
 |---|---|
 | `GET ?api=apps` | environments and their app UUIDs/URLs |
 | `GET ?api=branches` | branches of `Dentelo`, `dentelo-web`, `parser` (by last commit, newest first) |
-| `GET ?api=overview` | current deploy per environment, deploy history, test history |
-| `POST ?api=deploy` | set refs + `RELEASE_TAG`, queue the deploy, record it |
+| `GET ?api=overview` | current deploy per environment, deploy history, test history, public URLs |
+| `POST ?api=deploy` | start the pipeline (tests → deploy); returns `pipeline`, `test_run`, `tag` |
+| `GET ?api=deploy_status&id=...` | pipeline status, test status, log tail |
+| `POST ?api=deploy_start` | internal: called by `deploy-pipeline.sh` after tests pass |
+| `POST ?api=deploy_failed` | internal: called by `deploy-pipeline.sh` when tests fail |
 | `GET ?api=deployment&id=...` | deployment status and log tail |
-| `POST ?api=test` | run PHPUnit + frontend checks for the selected refs |
+| `POST ?api=test` | manual test run for the selected refs (diagnostics) |
 | `GET ?api=test_status&id=...` | test status and log tail |
 
 ## Server setup (one time)
 
 ```bash
-sudo mkdir -p /srv/deploy-panel/{runs,cache}
+sudo mkdir -p /srv/deploy-panel/{runs,cache,config}
 sudo ln -sfn /data/coolify/app/deploy-panel/lib.php              /srv/deploy-panel/lib.php
 sudo ln -sfn /data/coolify/app/deploy-panel/public/index.php     /srv/deploy-panel/public/index.php
 sudo ln -sfn /data/coolify/app/deploy-panel/run-tests.sh         /srv/deploy-panel/run-tests.sh
+sudo ln -sfn /data/coolify/app/deploy-panel/deploy-pipeline.sh   /srv/deploy-panel/deploy-pipeline.sh
 sudo ln -sfn /data/coolify/app/deploy-panel/refresh-branches.sh  /srv/deploy-panel/refresh-branches.sh
+sudo cp /data/coolify/app/deploy-panel/config/environments.example.yml /srv/deploy-panel/config/environments.yml
 ```
 
 systemd unit `deploy-panel.service`:
