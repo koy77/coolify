@@ -7,7 +7,7 @@ const CACHE_DIR = PANEL_ROOT . '/cache';
 
 $CONFIG = [
     'project_uuid' => 'ythcal2zzf9jshp5snv9pqyf',
-    'coolify_api' => 'http://127.0.0.1:8090/api/v1',
+    'coolify_api' => 'http://10.66.66.1:8090/api/v1',
     'token_file' => '/data/coolify/app/storage/app/coolify-api-token',
     'ssh_key' => '/home/vlad/.ssh/dentelo_deploy',
     'git_base' => 'git@github.com:dentelo-fr',
