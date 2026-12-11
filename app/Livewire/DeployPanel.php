@@ -8,6 +8,14 @@ class DeployPanel extends Component
 {
     public array $apps = [];
 
+    public array $current = [];
+
+    public array $history = [];
+
+    public array $tests = [];
+
+    public string $tab = 'deploy';
+
     public array $branches = ['backend' => [], 'frontend' => [], 'parser' => []];
 
     public string $env = 'beta';
@@ -51,6 +59,25 @@ class DeployPanel extends Component
                 'front' => 'http://116.202.179.95:8182',
             ],
         ];
+        $this->loadOverview();
+    }
+
+    public function loadOverview(): void
+    {
+        $res = $this->host('GET', '?api=overview', null, 10);
+        if (! ($res['ok'] ?? false)) {
+            return;
+        }
+        $this->current = $res['current'] ?? [];
+        $this->history = $res['history'] ?? [];
+        $this->tests = $res['tests'] ?? [];
+    }
+
+    public function setTab(string $tab): void
+    {
+        if (in_array($tab, ['deploy', 'history', 'tests'], true)) {
+            $this->tab = $tab;
+        }
     }
 
     public function loadApps(): void
@@ -103,6 +130,7 @@ class DeployPanel extends Component
         $this->deploymentStatus = 'queued';
         $this->deploymentLog = '';
         $this->notice = 'Deployment queued: ' . $res['deployment'] . ' · tag ' . $res['tag'];
+        $this->loadOverview();
     }
 
     public function runTests(): void
@@ -122,22 +150,33 @@ class DeployPanel extends Component
         $this->testStatus = 'running';
         $this->testLog = '';
         $this->notice = 'Tests started: ' . $res['run'];
+        $this->loadOverview();
     }
 
     public function poll(): void
     {
         if ($this->deployment) {
+            $previous = $this->deploymentStatus;
             $res = $this->host('GET', '?api=deployment&id=' . urlencode($this->deployment), null, 20);
             if ($res['ok'] ?? false) {
-                $this->deploymentStatus = (string) ($res['status'] ?? 'unknown');
+                $status = (string) ($res['status'] ?? 'unknown');
+                $this->deploymentStatus = $status;
                 $this->deploymentLog = (string) ($res['log'] ?? '');
+                if ($status !== $previous && in_array($status, ['finished', 'failed', 'cancelled'], true)) {
+                    $this->loadOverview();
+                }
             }
         }
         if ($this->testRun) {
+            $previous = $this->testStatus;
             $res = $this->host('GET', '?api=test_status&id=' . urlencode($this->testRun), null, 20);
             if ($res['ok'] ?? false) {
-                $this->testStatus = (string) ($res['status'] ?? 'unknown');
+                $status = (string) ($res['status'] ?? 'unknown');
+                $this->testStatus = $status;
                 $this->testLog = (string) ($res['log'] ?? '');
+                if ($status !== $previous && in_array($status, ['passed', 'failed'], true)) {
+                    $this->loadOverview();
+                }
             }
         }
     }

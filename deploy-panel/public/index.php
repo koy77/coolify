@@ -19,6 +19,10 @@ if ($api !== null) {
         json_out(['ok' => true, 'branches' => all_branches()]);
     }
 
+    if ($api === 'overview') {
+        json_out(['ok' => true] + overview());
+    }
+
     if ($api === 'deploy') {
         $body = json_decode((string) file_get_contents('php://input'), true);
         if (!is_array($body)) {
@@ -62,6 +66,8 @@ if ($api !== null) {
             json_out(['ok' => false, 'error' => 'Deploy failed: HTTP ' . $code . ' ' . mb_substr($raw, 0, 300)], 500);
         }
 
+        record_deploy($env, $uuid, ['backend' => $backend, 'frontend' => $frontend, 'parser' => $parser], $tag, $deployment);
+
         json_out([
             'ok' => true,
             'deployment' => $deployment,
@@ -80,9 +86,13 @@ if ($api !== null) {
         if ($code !== 200 || !is_array($data)) {
             json_out(['ok' => false, 'error' => 'Deployment not found (HTTP ' . $code . ')'], 404);
         }
+        $status = (string) ($data['status'] ?? 'unknown');
+        if (deploy_status($id) !== $status) {
+            record_deploy_status($id, $status);
+        }
         json_out([
             'ok' => true,
-            'status' => $data['status'] ?? 'unknown',
+            'status' => $status,
             'commit' => $data['commit'] ?? '',
             'started' => $data['deploy_started_at'] ?? $data['created_at'] ?? '',
             'finished' => $data['deploy_finished_at'] ?? '',
@@ -108,6 +118,12 @@ if ($api !== null) {
         if (!@mkdir($dir, 0700, true) && !is_dir($dir)) {
             json_out(['ok' => false, 'error' => 'Cannot create run directory'], 500);
         }
+        file_put_contents($dir . '/meta.json', json_encode([
+            'started' => date('c'),
+            'backend' => $refs['backend'],
+            'frontend' => $refs['frontend'],
+            'parser' => $refs['parser'],
+        ], JSON_UNESCAPED_SLASHES));
         file_put_contents($dir . '/status', 'running');
         $cmd = 'nohup /usr/bin/env bash ' . escapeshellarg(PANEL_ROOT . '/run-tests.sh')
             . ' ' . escapeshellarg($id)
