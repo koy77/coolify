@@ -30,7 +30,7 @@ class Rollback extends Component
     public function mount()
     {
         $this->parameters = get_route_parameters();
-        $this->dockerImagesToKeep = $this->application->settings->docker_images_to_keep ?? 2;
+        $this->dockerImagesToKeep = $this->application->settings->docker_images_to_keep ?? 3;
         $server = $this->application->destination->server;
         $this->serverRetentionDisabled = $server->settings->disable_application_image_retention ?? false;
     }

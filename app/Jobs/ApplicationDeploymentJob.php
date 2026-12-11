@@ -3,6 +3,7 @@
 namespace App\Jobs;
 
 use App\Actions\Docker\GetContainersStatus;
+use App\Actions\Server\CleanupDocker;
 use App\Actions\Shared\EnsureContentFilesOnServer;
 use App\Enums\ApplicationDeploymentStatus;
 use App\Enums\ProcessStatus;
@@ -581,6 +582,16 @@ class ApplicationDeploymentJob implements ShouldBeEncrypted, ShouldQueue
             } catch (Exception $e) {
                 // Log but don't fail - event dispatch errors shouldn't prevent status updates
                 \Log::warning('Failed to dispatch ServiceStatusChanged for deployment '.$this->deployment_uuid.': '.$e->getMessage());
+            }
+
+            // Keep only the newest images of the application after a successful deployment.
+            // The cleanup itself is queued; a failure here must never change the deployment result.
+            try {
+                if ($this->application_deployment_queue->status === ApplicationDeploymentStatus::FINISHED->value) {
+                    CleanupDocker::dispatch($this->server);
+                }
+            } catch (Exception $e) {
+                \Log::warning('Failed to dispatch image retention cleanup for deployment '.$this->deployment_uuid.': '.$e->getMessage());
             }
         }
     }

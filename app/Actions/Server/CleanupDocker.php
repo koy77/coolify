@@ -10,11 +10,11 @@ use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Queue\Middleware\WithoutOverlapping;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Yaml;
 use Lorisleiva\Actions\Concerns\AsAction;
 use Lorisleiva\Actions\Decorators\JobDecorator;
 use Lorisleiva\Actions\Decorators\UniqueJobDecorator;
 use RuntimeException;
-
 class CleanupDocker implements ShouldBeUnique
 {
     use AsAction;
@@ -382,7 +382,7 @@ class CleanupDocker implements ShouldBeUnique
                 continue;
             }
 
-            $imagesToKeep = $disableRetention ? 0 : ($application->settings->docker_images_to_keep ?? 2);
+            $imagesToKeep = $disableRetention ? 0 : ($application->settings->docker_images_to_keep ?? 3);
             $imageRepository = $application->docker_registry_image_name ?? $application->uuid;
 
             // Matches both uuid:tag and uuid_servicename:tag (Docker Compose with build), like
@@ -392,6 +392,22 @@ class CleanupDocker implements ShouldBeUnique
                 ->filter(fn ($image) => str_starts_with($image['repository'], $imageRepository)
                     && ! str_contains(substr($image['repository'], strlen($imageRepository)), '/'))
                 ->groupBy('repository');
+
+            // Docker Compose services publish their own images (for example
+            // dentelo-api:beta-20261211155418), not <application-uuid>:<tag>. Match the
+            // repositories declared in the compose file so their old tags are retained too.
+            if ($application->build_pack === 'dockercompose' && filled($application->docker_compose_raw)) {
+                $composeServices = Yaml::parse($application->docker_compose_raw)['services'] ?? [];
+                $composeRepositories = collect($composeServices)
+                    ->pluck('image')
+                    ->filter()
+                    ->map(fn ($image) => preg_split('/[:@]/', (string) $image, 2)[0])
+                    ->filter(fn ($repository) => str_starts_with($repository, 'dentelo-'))
+                    ->unique();
+                $repositories = $repositories->merge(
+                    $serverImages->whereIn('repository', $composeRepositories)->groupBy('repository')
+                );
+            }
 
             foreach ($repositories as $images) {
                 // Tags that a container uses
