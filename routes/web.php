@@ -599,6 +599,25 @@ Route::middleware(['auth', 'verified'])->group(function () {
 
 Route::middleware(['auth'])->group(function () {
     Route::get('/deploy-panel', \App\Livewire\DeployPanel::class)->name('deploy-panel');
+    Route::get('/deploy-panel/test-log/{run}', function (string $run) {
+        abort_unless(preg_match('/^[a-f0-9]{8,24}$/', $run) === 1, 404);
+        $password = trim((string) @file_get_contents(storage_path('app/deploy-panel-password')));
+        $ch = curl_init('http://172.17.0.1:8092/?api=test_log&id=' . urlencode($run));
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_HTTPAUTH => CURLAUTH_BASIC,
+            CURLOPT_USERPWD => 'vlad:' . $password,
+            CURLOPT_TIMEOUT => 30,
+        ]);
+        $raw = curl_exec($ch);
+        $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        $data = json_decode((string) $raw, true);
+        abort_if($code !== 200 || ! is_array($data) || ! ($data['ok'] ?? false), 502, 'Bridge error');
+        $log = (string) ($data['log'] ?? '');
+
+        return response($log !== '' ? $log : 'Лог пуст.', 200, ['Content-Type' => 'text/plain; charset=UTF-8']);
+    })->name('deploy-panel.test-log');
     Route::get('/select-team', SelectTeam::class)->name('team.select');
 });
 

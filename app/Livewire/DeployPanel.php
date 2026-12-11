@@ -16,10 +16,6 @@ class DeployPanel extends Component
 
     public array $urls = [];
 
-    public ?string $selectedTestRun = null;
-
-    public string $selectedTestLog = '';
-
     public string $tab = 'deploy';
 
     public array $branches = ['backend' => [], 'frontend' => [], 'parser' => []];
@@ -85,22 +81,6 @@ class DeployPanel extends Component
         if (in_array($tab, ['deploy', 'history', 'tests'], true)) {
             $this->tab = $tab;
         }
-        if ($tab === 'tests' && $this->selectedTestRun === null && ! empty($this->tests)) {
-            $this->showTestLog((string) $this->tests[0]['run']);
-        }
-    }
-
-    public function showTestLog(string $run): void
-    {
-        if (! preg_match('/^[a-f0-9]{8,24}$/', $run)) {
-            return;
-        }
-        $res = $this->host('GET', '?api=test_log&id=' . urlencode($run), null, 20);
-        if (! ($res['ok'] ?? false)) {
-            return;
-        }
-        $this->selectedTestRun = $run;
-        $this->selectedTestLog = (string) ($res['log'] ?? '');
     }
 
     public function loadApps(): void

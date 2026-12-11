@@ -233,7 +233,7 @@
                             <td class="mono">{{ $row['parser'] ?? '' }}</td>
                             <td><span class="dp-badge {{ $row['status'] ?? '' }}">{{ $row['status'] ?? '' }}</span></td>
                             <td class="mono">{{ $row['run'] ?? '' }}</td>
-                            <td><button type="button" class="dp-linkbtn" wire:click="showTestLog('{{ $row['run'] }}')">показать</button> <span class="mono" style="font-size:11px">{{ !empty($row['log_size']) ? round($row['log_size'] / 1024) . ' KB' : '' }}</span></td>
+                            <td><a class="dp-link" href="{{ route('deploy-panel.test-log', $row['run']) }}" target="_blank" rel="noopener">полный лог ↗</a> <span class="mono" style="font-size:11px">{{ !empty($row['log_size']) ? round($row['log_size'] / 1024) . ' KB' : '' }}</span></td>
                         </tr>
                     @empty
                         <tr><td colspan="7" style="color:#8b93a7">Пока пусто — прогони тесты.</td></tr>
@@ -243,13 +243,8 @@
         </div>
 
         <div class="dp-card" style="margin-top:16px">
-            <div class="dp-card-head">
-                <h2>Test log</h2>
-                @if ($selectedTestRun)
-                    <span class="dp-meta" style="margin:0">{{ $selectedTestRun }}</span>
-                @endif
-            </div>
-            <pre class="dp-log">{{ $selectedTestLog ?: 'Нажми «показать» в таблице.' }}</pre>
+            <div class="dp-card-head"><h2>Test log</h2></div>
+            <div class="dp-meta">Полный лог каждого прогона открывается ссылкой «полный лог ↗» в таблице — отдельной страницей, без ограничения на размер.</div>
         </div>
     @endif
 </div>
