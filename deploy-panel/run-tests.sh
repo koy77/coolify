@@ -82,6 +82,6 @@ docker run --rm \
   sh -c 'npm ci --no-audit --no-fund \
     && npx tsc --noEmit -p tsconfig.json \
     && npm run lint \
-    && (node -e "process.exit(require(\"./package.json\").scripts.test ? 0 : 1)" && npm test || true)'
+    && if node -e "process.exit(require(\"./package.json\").scripts.test ? 0 : 1)"; then npm test; else echo "no frontend test script"; fi'
 
 echo "== done =="
