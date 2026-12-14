@@ -170,7 +170,13 @@
             // This instance ships light: the old built-in "dark" default is replaced once.
             // A theme picked on the Appearance page is kept after that.
             if (!localStorage.denteloLightMigrated) {
-                if (!localStorage.theme || localStorage.theme === 'dark') localStorage.theme = 'custom';
+                if (!localStorage.theme || localStorage.theme === 'dark') {
+                    localStorage.theme = 'custom';
+                    // Seed the palette itself: an old accent colour must not rebuild a dark theme.
+                    if (!window.parseCustomTheme(localStorage.customTheme)) {
+                        localStorage.customTheme = window.serializeCustomTheme(window.denteloLightTheme);
+                    }
+                }
                 localStorage.denteloLightMigrated = '1';
             }
             const theme = localStorage.theme === 'purple' ? 'custom' : (localStorage.theme || 'custom');
