@@ -166,9 +166,26 @@ function normalize_apps(array $environments): array
         }
         $domains = is_array($meta['domains'] ?? null) ? $meta['domains'] : [];
         $refs = is_array($meta['refs'] ?? null) ? $meta['refs'] : [];
+        $colors = [];
+        foreach (is_array($meta['colors'] ?? null) ? $meta['colors'] : [] as $colorName => $color) {
+            if (! is_array($color)) {
+                continue;
+            }
+            $colorUuid = (string) ($color['app_uuid'] ?? $color['uuid'] ?? '');
+            if ($colorUuid === '') {
+                continue;
+            }
+            $colors[(string) $colorName] = [
+                'name' => (string) $colorName,
+                'uuid' => $colorUuid,
+                'api_port' => (int) ($color['api_port'] ?? 0),
+                'front_port' => (int) ($color['front_port'] ?? 0),
+            ];
+        }
         $apps[(string) $name] = [
             'name' => (string) $name,
             'uuid' => $uuid,
+            'colors' => $colors,
             'api' => rtrim((string) ($meta['api_url'] ?? $meta['api'] ?? ''), '/'),
             'front' => rtrim((string) ($meta['front_url'] ?? $meta['front'] ?? ''), '/'),
             'domains' => [
@@ -186,6 +203,50 @@ function normalize_apps(array $environments): array
     }
 
     return $apps;
+}
+
+/** Colours of an environment (blue/green). Empty when the environment has a single application. */
+function env_colors(array $app): array
+{
+    return is_array($app['colors'] ?? null) ? $app['colors'] : [];
+}
+
+/** Active colour from config/active-<env>.json; the first colour when the file is missing. */
+function env_active_color(string $env, array $app): string
+{
+    $colors = env_colors($app);
+    if ($colors === []) {
+        return '';
+    }
+    $state = json_decode((string) @file_get_contents(PANEL_ROOT . '/config/active-' . $env . '.json'), true);
+    $color = is_array($state) ? (string) ($state['color'] ?? '') : '';
+    if ($color !== '' && isset($colors[$color])) {
+        return $color;
+    }
+    $names = array_keys($colors);
+
+    return (string) $names[0];
+}
+
+/** The other colour: the one a deploy goes to while the active colour keeps serving. */
+function env_inactive_color(string $env, array $app): string
+{
+    $colors = env_colors($app);
+    $active = env_active_color($env, $app);
+    foreach (array_keys($colors) as $name) {
+        if ((string) $name !== $active) {
+            return (string) $name;
+        }
+    }
+
+    return $active;
+}
+
+/** Persist the colour that Apache now points at. */
+function env_save_active_color(string $env, string $color, string $deployment = ''): void
+{
+    $payload = ['color' => $color, 'deployment' => $deployment, 'at' => date('c')];
+    @file_put_contents(PANEL_ROOT . '/config/active-' . $env . '.json', json_encode($payload, JSON_UNESCAPED_SLASHES) . "\n");
 }
 
 /** URL env values written to the application on every deploy. */
@@ -355,7 +416,8 @@ function record_deploy_row(
     string $testRun = '',
     string $testStatus = '',
     string $status = 'queued',
-    string $error = ''
+    string $error = '',
+    string $color = ''
 ): void {
     $row = [
         'ts' => time(),
@@ -371,17 +433,25 @@ function record_deploy_row(
         'parser' => $refs['parser'] ?? '',
         'status' => $status,
     ];
+    if ($color !== '') {
+        $row['color'] = $color;
+    }
     if ($error !== '') {
         $row['error'] = $error;
     }
     @file_put_contents(DEPLOYS_LOG, json_encode($row, JSON_UNESCAPED_SLASHES) . "\n", FILE_APPEND | LOCK_EX);
 }
 
-function record_deploy_status(string $deployment, string $status, string $pipeline = ''): void
+function record_deploy_status(string $deployment, string $status, string $pipeline = '', array $extra = []): void
 {
     $row = ['ts' => time(), 'status_ts' => time(), 'deployment' => $deployment, 'status' => $status];
     if ($pipeline !== '') {
         $row['pipeline'] = $pipeline;
+    }
+    foreach ($extra as $key => $value) {
+        if ($value !== '' && $value !== null) {
+            $row[$key] = $value;
+        }
     }
     @file_put_contents(DEPLOYS_LOG, json_encode($row, JSON_UNESCAPED_SLASHES) . "\n", FILE_APPEND | LOCK_EX);
 }
@@ -489,7 +559,9 @@ function pipeline_status(string $pipeline): array
     ];
 }
 
-/** Set refs/tag/public URLs and trigger the Coolify deploy. Called by the tests pipeline. */
+/** Set refs/tag/public URLs and trigger the Coolify deploy. Called by the tests pipeline.
+ *  With colours configured the deploy goes to the inactive colour, and after-deploy.sh flips
+ *  Apache only after that colour answers its health checks; the active colour keeps serving. */
 function perform_deploy(string $env, array $refs, string $tag, string $pipeline, string $testRun): array
 {
     $apps = apps_config();
@@ -497,13 +569,29 @@ function perform_deploy(string $env, array $refs, string $tag, string $pipeline,
         return ['ok' => false, 'error' => 'Unknown environment'];
     }
     $app = $apps[$env];
-    $uuid = (string) $app['uuid'];
+    $colors = env_colors($app);
+    $color = '';
+    $apiPort = 0;
+    $frontPort = 0;
+    if ($colors !== []) {
+        $color = env_inactive_color($env, $app);
+        $target = $colors[$color];
+        $uuid = (string) $target['uuid'];
+        $apiPort = (int) $target['api_port'];
+        $frontPort = (int) $target['front_port'];
+    } else {
+        $uuid = (string) $app['uuid'];
+    }
     $values = [
         ['BACKEND_REF', $refs['backend'], true, false],
         ['FRONTEND_REF', $refs['frontend'], true, false],
         ['PARSER_REF', $refs['parser'], true, false],
         ['RELEASE_TAG', $tag, true, true],
     ];
+    if ($colors !== []) {
+        $values[] = ['WEB_PORT', (string) $apiPort, false, true];
+        $values[] = ['FRONT_PORT', (string) $frontPort, false, true];
+    }
     foreach (panel_url_envs($app) as $item) {
         $values[] = $item;
     }
@@ -522,9 +610,22 @@ function perform_deploy(string $env, array $refs, string $tag, string $pipeline,
     if ($code < 200 || $code >= 300 || ! $deployment) {
         return ['ok' => false, 'error' => 'Deploy failed: HTTP ' . $code . ' ' . mb_substr($raw, 0, 300)];
     }
-    record_deploy_row($env, $uuid, $refs, $tag, (string) $deployment, $pipeline, $testRun, 'passed', 'queued');
+    record_deploy_row($env, $uuid, $refs, $tag, (string) $deployment, $pipeline, $testRun, 'passed', 'queued', '', $color);
+    if ($colors !== []) {
+        $logDir = RUNS_DIR . '/' . $testRun;
+        @mkdir($logDir, 0700, true);
+        $cmd = 'nohup /usr/bin/env bash ' . escapeshellarg(PANEL_ROOT . '/after-deploy.sh')
+            . ' ' . escapeshellarg($env)
+            . ' ' . escapeshellarg($pipeline)
+            . ' ' . escapeshellarg((string) $deployment)
+            . ' ' . escapeshellarg($color)
+            . ' ' . escapeshellarg((string) $apiPort)
+            . ' ' . escapeshellarg((string) $frontPort)
+            . ' >> ' . escapeshellarg($logDir . '/deploy.log') . ' 2>&1 & echo $!';
+        shell_exec($cmd);
+    }
 
-    return ['ok' => true, 'deployment' => (string) $deployment, 'tag' => $tag];
+    return ['ok' => true, 'deployment' => (string) $deployment, 'tag' => $tag, 'color' => $color];
 }
 
 function app_env_refs(string $uuid): array
@@ -642,6 +743,8 @@ function overview(): array
             'api' => $meta['api'],
             'front' => $meta['front'],
             'domains' => $meta['domains'] ?? [],
+            'active_color' => env_active_color($name, $meta),
+            'colors' => array_keys(env_colors($meta)),
         ];
     }
 

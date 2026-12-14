@@ -19,6 +19,8 @@ if ($api !== null) {
                 'refs' => $meta['refs'] ?? [],
                 'api_port' => $meta['api_port'] ?? 0,
                 'front_port' => $meta['front_port'] ?? 0,
+                'active_color' => env_active_color($name, $meta),
+                'colors' => array_keys(env_colors($meta)),
             ];
         }
         json_out(['ok' => true, 'apps' => $apps]);
@@ -123,6 +125,41 @@ if ($api !== null) {
             json_out(['ok' => false, 'error' => $error], 500);
         }
         json_out(['ok' => true, 'pipeline' => $pipeline, 'deployment' => $res['deployment'], 'tag' => $res['tag']]);
+    }
+
+    // Internal: called by after-deploy.sh once the new colour is healthy (or failed).
+    if ($api === 'deploy_result') {
+        $body = json_decode((string) file_get_contents('php://input'), true);
+        if (! is_array($body)) {
+            json_out(['ok' => false, 'error' => 'Invalid JSON'], 400);
+        }
+        $pipeline = (string) ($body['pipeline'] ?? '');
+        $deployment = (string) ($body['deployment'] ?? '');
+        $status = (string) ($body['status'] ?? '');
+        if (! preg_match('/^p[a-f0-9]{8,24}$/', $pipeline) || pipeline_row($pipeline) === null) {
+            json_out(['ok' => false, 'error' => 'Unknown pipeline'], 400);
+        }
+        if (! preg_match('/^[a-z0-9]{10,40}$/', $deployment)) {
+            json_out(['ok' => false, 'error' => 'Invalid deployment id'], 400);
+        }
+        if (! in_array($status, ['finished', 'deploy_failed'], true)) {
+            json_out(['ok' => false, 'error' => 'Invalid status'], 400);
+        }
+        $color = (string) ($body['color'] ?? '');
+        $activeColor = (string) ($body['active_color'] ?? '');
+        $switched = (bool) ($body['switched'] ?? false);
+        $error = (string) ($body['error'] ?? '');
+        record_deploy_status($deployment, $status, $pipeline, [
+            'color' => $color,
+            'active_color' => $activeColor,
+            'switched' => $switched ? '1' : '0',
+        ]);
+        if ($status === 'finished') {
+            record_pipeline_result($pipeline, 'finished', 'passed');
+        } else {
+            record_pipeline_result($pipeline, 'deploy_failed', 'passed', $error !== '' ? $error : 'deployment or health check failed');
+        }
+        json_out(['ok' => true, 'pipeline' => $pipeline, 'status' => $status]);
     }
 
     // Internal: called by deploy-pipeline.sh when the tests failed.
@@ -366,7 +403,9 @@ function fill(select, items, selected) {
 function updateLinks() {
     const app = apps.find((a) => a.name === el('env').value);
     if (!app) { el('links').innerHTML = ''; return; }
+    const colour = app.active_color ? ` · active: <strong>${app.active_color}</strong>` : '';
     el('links').innerHTML =
+        `Environment: ${app.name}${colour}` +
         `API: <a href="${app.api}/login" target="_blank" rel="noopener">${app.api}/login</a>` +
         `Front: <a href="${app.front}" target="_blank" rel="noopener">${app.front}</a>`;
 }

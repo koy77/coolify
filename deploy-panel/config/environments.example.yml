@@ -17,6 +17,18 @@ environments:
       backend: beta
       frontend: preprod
       parser: master
+    # Blue-green: two Coolify applications of the same environment, different host ports.
+    # The panel deploys the inactive colour, waits for its health checks and only then points
+    # Apache at it (after-deploy.sh). Without this block the environment has a single colour.
+    colors:
+      blue:
+        app_uuid: bnyhcjkqt6wssuzqbypk1cee
+        api_port: 8281
+        front_port: 8282
+      green:
+        app_uuid: rlaamgdguxjgksbrpl84hmep
+        api_port: 8283
+        front_port: 8284
   beta2:
     app_uuid: snjn6mlxq0eyhf3odyiodzbz
     api_url: http://116.202.179.95:8181
