@@ -32,6 +32,12 @@ if ($api !== null) {
         json_out(['ok' => true] + overview());
     }
 
+    // Deploy history only: one file read, no Coolify calls. The panel polls it while a pipeline
+    // runs so the history badges update live without reloading the page.
+    if ($api === 'history') {
+        json_out(['ok' => true, 'history' => deploy_history(50)]);
+    }
+
     if ($api === 'deploy') {
         $body = json_decode((string) file_get_contents('php://input'), true);
         if (!is_array($body)) {

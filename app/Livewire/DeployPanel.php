@@ -204,6 +204,29 @@ class DeployPanel extends Component
                 }
             }
         }
+
+        // Live history: cheap bridge call (one file read) while anything is still running, so the
+        // badges in the table change without a page reload.
+        $active = in_array($this->pipelineStatus, ['testing', 'queued', 'in_progress'], true)
+            || in_array($this->deploymentStatus, ['queued', 'in_progress'], true)
+            || $this->hasActiveHistory();
+        if ($active) {
+            $res = $this->host('GET', '?api=history', null, 5);
+            if (($res['ok'] ?? false) && is_array($res['history'] ?? null)) {
+                $this->history = $res['history'];
+            }
+        }
+    }
+
+    private function hasActiveHistory(): bool
+    {
+        foreach ($this->history as $row) {
+            if (in_array((string) ($row['status'] ?? ''), ['testing', 'queued', 'in_progress'], true)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function resetMessages(): void

@@ -205,7 +205,7 @@
         @if ($testRun)
             <a class="dp-link dp-log-link" href="{{ route('deploy-panel.test-log', $testRun) }}" target="_blank" rel="noopener">полный лог тестов ↗</a>
         @endif
-        <pre class="dp-log">{{ $pipelineLog ?: ($deploymentLog ?: '—') }}</pre>
+        <pre class="dp-log" id="dp-log">{{ $pipelineLog ?: ($deploymentLog ?: '—') }}</pre>
     </div>
 
     <div class="dp-card dp-section">
@@ -332,8 +332,9 @@
             const tick = async () => {
                 if (polling || isSearching()) return;
                 polling = true;
-                try { await $wire.poll(); } catch (error) { /* page may be gone */ }
-                polling = false;
+                try { await $wire.poll(); } catch (error) { /* page may be gone */ } finally { polling = false; }
+                const log = document.getElementById('dp-log');
+                if (log) log.scrollTop = log.scrollHeight;
             };
             if (window.__dpPollTimer) clearInterval(window.__dpPollTimer);
             window.__dpPollTimer = setInterval(tick, 3000);
