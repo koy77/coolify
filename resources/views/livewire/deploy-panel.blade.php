@@ -1,4 +1,4 @@
-<div class="dp" wire:init="loadBranches" wire:poll.3000ms="poll">
+<div class="dp" wire:init="loadBranches">
     <x-slot:title>Deploy | Coolify</x-slot>
 
     @assets
@@ -22,6 +22,10 @@
             font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
         }
         .dp * { box-sizing: border-box; }
+        /* Headings inherit the layout colour, which is white on the dark shell: pin them
+           to the panel ink so they stay readable on the light sheet. */
+        .dp h1, .dp h2, .dp h3, .dp h4 { color: var(--dp-text); }
+        .dp-card-head h2 { color: var(--dp-faint); }
         .dp-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
         .dp-head h1 { margin: 0; font-size: 26px; font-weight: 700; letter-spacing: -.4px; }
         .dp-head p { margin: 6px 0 0; font-size: 12.5px; color: var(--dp-muted); }
@@ -274,6 +278,10 @@
                     return;
                 }
 
+                // Never rewrite the field under the cursor: a poll or a commit must not
+                // replace the query the user is typing or the item they are hovering.
+                if (controlBusy(control)) return;
+
                 const signature = list.join('\n');
                 if (signatures[field] !== signature) {
                     const keep = control.getValue();
@@ -290,6 +298,9 @@
 
             const sync = () => fields.forEach(syncField);
 
+            const controlBusy = (control) => control && (control.isOpen || control.wrapper.classList.contains('focus'));
+            const isSearching = () => fields.some((field) => controlBusy(controls[field]));
+
             const init = () => {
                 if (typeof window.TomSelect !== 'function') return;
                 fields.forEach((field) => {
@@ -298,6 +309,8 @@
                     controls[field] = new window.TomSelect(select, {
                         create: false,
                         maxOptions: null,
+                        openOnFocus: true,
+                        selectOnTab: false,
                         placeholder: 'Найти ветку…',
                         onChange: (value) => { if (value) $wire.set(field, value); },
                     });
@@ -307,6 +320,22 @@
             init();
             sync();
             Livewire.hook('commit', ({ succeed }) => succeed(() => sync()));
+
+            // Poll from here, not with wire:poll: a server round-trip while a branch
+            // select is focused re-renders the card and swallows the typed query.
+            let polling = false;
+            const tick = async () => {
+                if (polling || isSearching()) return;
+                polling = true;
+                try { await $wire.poll(); } catch (error) { /* page may be gone */ }
+                polling = false;
+            };
+            if (window.__dpPollTimer) clearInterval(window.__dpPollTimer);
+            window.__dpPollTimer = setInterval(tick, 3000);
+            document.addEventListener('livewire:navigating', () => {
+                clearInterval(window.__dpPollTimer);
+                window.__dpPollTimer = null;
+            }, { once: true });
         })();
     </script>
     @endscript

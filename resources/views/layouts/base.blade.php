@@ -106,9 +106,13 @@
             return Object.fromEntries(window.customThemeKeys.map((key, index) => [key, colors[index]]));
         };
         // The saved theme. Older versions saved one color and a light/dark mode; build the four colors from them.
+        window.denteloLightTheme = { sidebar: '#fbfbf6', selected: '#fdedec', accent: '#c60027', background: '#f5f4ee' };
         window.storedCustomTheme = () => {
             const saved = window.parseCustomTheme(localStorage.customTheme);
             if (saved) return saved;
+            // A fresh browser starts on the light Dentelo theme; an install that already
+            // saved an accent color keeps its derived palette.
+            if (!localStorage.themeColor && !localStorage.customMode) return window.denteloLightTheme;
             const accent = window.normalizeThemeColor(localStorage.themeColor);
             return localStorage.customMode === 'light'
                 ? { sidebar: mixHex('#f4f4f5', accent, 0.06), selected: mixHex('#ffffff', accent, 0.16), accent, background: mixHex('#fafafa', accent, 0.03) }
@@ -129,7 +133,7 @@
             { name: 'GitHub Light', theme: { sidebar: '#f6f8fa', selected: '#dde4ec', accent: '#0969da', background: '#ffffff' } },
             { name: 'Paper', theme: { sidebar: '#ebe6da', selected: '#d9d1bf', accent: '#c2410c', background: '#f7f4ec' } },
             { name: 'Blossom', theme: { sidebar: '#fde8f1', selected: '#f9c4dc', accent: '#d61f69', background: '#fff7fa' } },
-            { name: 'Dentelo', theme: { sidebar: '#fbfbf6', selected: '#fdedec', accent: '#c60027', background: '#f5f4ee' } },
+            { name: 'Dentelo', theme: window.denteloLightTheme },
         ];
         // Sets the variables that app.css derives the custom theme from. The sidebar gets its own
         // light/dark scheme (data-sidebar-scheme) when it differs from the page.
@@ -163,7 +167,13 @@
         window.storedUiScale = () => ['80', '90', '100'].includes(localStorage.uiScale) ? localStorage.uiScale : '100';
         window.applyStoredTheme = () => {
             const root = document.documentElement;
-            const theme = localStorage.theme === 'purple' ? 'custom' : (localStorage.theme || 'dark');
+            // This instance ships light: the old built-in "dark" default is replaced once.
+            // A theme picked on the Appearance page is kept after that.
+            if (!localStorage.denteloLightMigrated) {
+                if (!localStorage.theme || localStorage.theme === 'dark') localStorage.theme = 'custom';
+                localStorage.denteloLightMigrated = '1';
+            }
+            const theme = localStorage.theme === 'purple' ? 'custom' : (localStorage.theme || 'custom');
             root.dataset.navStyle = localStorage.navStyle === 'floating' ? 'floating' : 'default';
             root.dataset.navItems = localStorage.navItems === 'flat' ? 'flat' : '3d';
             root.dataset.uiScale = window.storedUiScale();
@@ -250,7 +260,7 @@
         };
         // Alpine state for the theme controls on the Appearance page (x-data="themeControls()").
         window.themeControls = () => ({
-            theme: localStorage.getItem('theme') === 'purple' ? 'custom' : (localStorage.getItem('theme') || 'dark'),
+            theme: localStorage.getItem('theme') === 'purple' ? 'custom' : (localStorage.getItem('theme') || 'custom'),
             customTheme: window.storedCustomTheme(),
             pageWidth: localStorage.getItem('pageWidth') || 'centered',
             navStyle: localStorage.getItem('navStyle') === 'floating' ? 'floating' : 'default',
