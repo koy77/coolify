@@ -1,6 +1,8 @@
 # Публичные URL — то, что реально отдаёт Apache (vhost -> 127.0.0.1:port).
 # Рабочий файл: /srv/deploy-panel/config/environments.yml (вне git, правится на сервере).
 # После правки панель подхватывает URL на следующем запросе; deploy пишет их в env приложения.
+# The DB is not listed here: every stack keeps the DB_* variables of its Coolify app. The beta
+# app and its clones connect to the host MariaDB through /run/mysqld (DB_SOCKET), database "beta".
 environments:
   beta:
     app_uuid: bnyhcjkqt6wssuzqbypk1cee
@@ -15,7 +17,7 @@ environments:
       backend: beta
       frontend: preprod
       parser: master
-  beta1:
+  beta2:
     app_uuid: snjn6mlxq0eyhf3odyiodzbz
     api_url: http://116.202.179.95:8181
     front_url: http://116.202.179.95:8182
@@ -27,4 +29,30 @@ environments:
     refs:
       backend: master
       frontend: master
+      parser: master
+  beta3:
+    app_uuid: ypjhqqcgxkmzb68vvyebu66e
+    api_url: http://116.202.179.95:8183
+    front_url: http://116.202.179.95:8184
+    api_port: 8183
+    front_port: 8184
+    domains:
+      api: ""
+      front: ""
+    refs:
+      backend: beta
+      frontend: preprod
+      parser: master
+  production:
+    app_uuid: zqvu1ktkthnj5sw7lukakftl
+    api_url: http://116.202.179.95:8185
+    front_url: http://116.202.179.95:8186
+    api_port: 8185
+    front_port: 8186
+    domains:
+      api: ""
+      front: ""
+    refs:
+      backend: beta
+      frontend: preprod
       parser: master
