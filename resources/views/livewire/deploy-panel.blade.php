@@ -29,7 +29,6 @@
         .dp-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
         .dp-head h1 { margin: 0; font-size: 26px; font-weight: 700; letter-spacing: -.4px; }
         .dp-head p { margin: 6px 0 0; font-size: 12.5px; color: var(--dp-muted); }
-        .dp-eyebrow { display: inline-flex; align-items: center; gap: 6px; margin-bottom: 10px; padding: 4px 10px; border-radius: 999px; background: var(--dp-accent-soft); color: var(--dp-accent); font-size: 11px; font-weight: 700; letter-spacing: .2px; }
         .dp-card { border: 1px solid var(--dp-line); border-radius: 16px; padding: 18px 20px; background: var(--dp-surface); }
         .dp-card.dp-accent-card { background: var(--dp-accent-wash); border-color: #f6dfe1; }
         .dp-grid4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
@@ -90,7 +89,6 @@
 
     <div class="dp-head">
         <div>
-            <span class="dp-eyebrow">Release · cpu → тесты → сборка → выкатка</span>
             <h1>Deploy stack</h1>
             <p>Dentelo · docker-compose.coolify.yml</p>
         </div>
@@ -174,7 +172,6 @@
                 <span wire:loading.remove wire:target="deploy">Deploy</span>
                 <span wire:loading wire:target="deploy">Запуск тестов…</span>
             </button>
-            <span style="font-size:12px;color:var(--dp-muted)">Deploy сначала прогоняет тесты (backend phpunit + frontend checks); при падении тестов деплой не запускается. Тесты и их логи — в истории ниже.</span>
         </div>
 
         @if ($error)
