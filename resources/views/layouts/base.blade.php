@@ -129,6 +129,7 @@
             { name: 'GitHub Light', theme: { sidebar: '#f6f8fa', selected: '#dde4ec', accent: '#0969da', background: '#ffffff' } },
             { name: 'Paper', theme: { sidebar: '#ebe6da', selected: '#d9d1bf', accent: '#c2410c', background: '#f7f4ec' } },
             { name: 'Blossom', theme: { sidebar: '#fde8f1', selected: '#f9c4dc', accent: '#d61f69', background: '#fff7fa' } },
+            { name: 'Dentelo', theme: { sidebar: '#fbfbf6', selected: '#fdedec', accent: '#c60027', background: '#f5f4ee' } },
         ];
         // Sets the variables that app.css derives the custom theme from. The sidebar gets its own
         // light/dark scheme (data-sidebar-scheme) when it differs from the page.

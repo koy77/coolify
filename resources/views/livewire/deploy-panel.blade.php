@@ -1,60 +1,98 @@
 <div class="dp" wire:init="loadBranches" wire:poll.3000ms="poll">
     <x-slot:title>Deploy | Coolify</x-slot>
 
+    @assets
+        <link rel="stylesheet" href="{{ asset('vendor/tom-select/tom-select.min.css') }}">
+        <script src="{{ asset('vendor/tom-select/tom-select.min.js') }}"></script>
+    @endassets
+
     <style>
-        .dp { max-width: 1180px; margin: 0 auto; padding: 24px 20px 60px; }
+        .dp {
+            --dp-bg: #f5f4ee; --dp-surface: #ffffff; --dp-surface-2: #fbfbf6;
+            --dp-line: #e6e2d8; --dp-line-soft: #efebe2;
+            --dp-text: #1b1b17; --dp-muted: #6f6c60; --dp-faint: #98938a;
+            --dp-accent: #c60027; --dp-accent-strong: #a80021;
+            --dp-accent-soft: #fdedec; --dp-accent-wash: #fff9fa;
+            --dp-ok: #1f7a4d; --dp-ok-soft: #e9f4ee;
+            --dp-warn: #8f6210; --dp-warn-soft: #fbf2df;
+            --dp-err: #b3151f; --dp-err-soft: #fdecec;
+            max-width: 1180px; margin: 16px auto; padding: 26px 26px 44px;
+            background: var(--dp-bg); color: var(--dp-text);
+            border: 1px solid var(--dp-line); border-radius: 18px;
+            font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+        }
+        .dp * { box-sizing: border-box; }
         .dp-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
-        .dp-head h1 { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -.2px; }
-        .dp-head p { margin: 4px 0 0; font-size: 12px; color: #8b93a7; }
-        .dp-card { border: 1px solid rgba(0,0,0,.08); border-radius: 12px; padding: 16px 18px; background: #fff; }
-        html.dark .dp-card { background: #171a21; border-color: rgba(255,255,255,.08); }
+        .dp-head h1 { margin: 0; font-size: 26px; font-weight: 700; letter-spacing: -.4px; }
+        .dp-head p { margin: 6px 0 0; font-size: 12.5px; color: var(--dp-muted); }
+        .dp-eyebrow { display: inline-flex; align-items: center; gap: 6px; margin-bottom: 10px; padding: 4px 10px; border-radius: 999px; background: var(--dp-accent-soft); color: var(--dp-accent); font-size: 11px; font-weight: 700; letter-spacing: .2px; }
+        .dp-card { border: 1px solid var(--dp-line); border-radius: 16px; padding: 18px 20px; background: var(--dp-surface); }
+        .dp-card.dp-accent-card { background: var(--dp-accent-wash); border-color: #f6dfe1; }
         .dp-grid4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
         .dp-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
         .dp-grid2.cards { margin-top: 0; }
-        .dp-field label { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: .6px; color: #8b93a7; margin-bottom: 6px; }
-        .dp-input { width: 100%; padding: 9px 10px; border-radius: 8px; border: 1px solid rgba(0,0,0,.14); background: #fff; color: inherit; font: inherit; outline: none; }
-        .dp-input:focus { border-color: #2563eb; }
-        html.dark .dp-input { background: #1e222b; border-color: rgba(255,255,255,.14); }
-        .dp-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 16px; }
-        .dp-btn { padding: 9px 16px; border-radius: 8px; border: 1px solid rgba(0,0,0,.14); background: #fff; color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
-        html.dark .dp-btn { background: #1e222b; border-color: rgba(255,255,255,.14); }
-        .dp-btn-primary { background: #2563eb; border-color: #2563eb; color: #fff; }
+        .dp-field label { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: .6px; color: var(--dp-faint); margin-bottom: 6px; font-weight: 600; }
+        .dp-input { width: 100%; padding: 9px 11px; border-radius: 10px; border: 1px solid var(--dp-line); background: var(--dp-surface); color: var(--dp-text); font: inherit; font-size: 13.5px; outline: none; }
+        .dp-input:focus { border-color: var(--dp-accent); box-shadow: 0 0 0 3px rgba(198, 0, 39, .12); }
+        .dp-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 16px; }
+        .dp-btn { padding: 9px 16px; border-radius: 10px; border: 1px solid var(--dp-line); background: var(--dp-surface); color: var(--dp-text); font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer; transition: border-color .15s, background .15s, color .15s; }
+        .dp-btn:hover { border-color: var(--dp-faint); }
+        .dp-btn-primary { background: var(--dp-accent); border-color: var(--dp-accent); color: #fff; }
+        .dp-btn-primary:hover { background: var(--dp-accent-strong); border-color: var(--dp-accent-strong); }
         .dp-btn:disabled { opacity: .5; cursor: default; }
-        .dp-links { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 12px; font-size: 12px; }
-        .dp-links a { color: #2563eb; text-decoration: none; }
-        .dp-links a:hover { text-decoration: underline; }
-        .dp-alert { margin-top: 14px; padding: 10px 12px; border-radius: 8px; font-size: 13px; }
-        .dp-alert-err { background: rgba(229,72,77,.1); color: #c22a2f; border: 1px solid rgba(229,72,77,.25); }
-        .dp-alert-ok { background: rgba(47,191,113,.1); color: #1f8a50; border: 1px solid rgba(47,191,113,.25); }
-        .dp-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-        .dp-card-head h2 { margin: 0; font-size: 12px; text-transform: uppercase; letter-spacing: .7px; color: #8b93a7; font-weight: 600; }
-        .dp-badge { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px; border: 1px solid rgba(0,0,0,.1); font-size: 11px; font-weight: 600; color: #8b93a7; }
-        html.dark .dp-badge { border-color: rgba(255,255,255,.12); }
-        .dp-badge.queued, .dp-badge.running, .dp-badge.in_progress, .dp-badge.testing { color: #b7791f; border-color: rgba(183,121,31,.35); }
-        .dp-badge.finished, .dp-badge.passed { color: #1f8a50; border-color: rgba(47,191,113,.35); }
-        .dp-badge.failed, .dp-badge.cancelled, .dp-badge.tests_failed, .dp-badge.deploy_failed { color: #c22a2f; border-color: rgba(229,72,77,.35); }
-        .dp-meta { margin-top: 8px; font: 12px/1.5 ui-monospace, monospace; color: #8b93a7; word-break: break-word; }
-        .dp-log { margin: 12px 0 0; padding: 12px; background: #0b0d11; color: #c8ceda; border-radius: 8px; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; height: 560px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
+        .dp-links { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 12px; font-size: 12.5px; }
+        .dp-links a, .dp-link { color: var(--dp-accent); text-decoration: none; }
+        .dp-links a:hover, .dp-link:hover { text-decoration: underline; }
+        .dp-alert { margin-top: 14px; padding: 10px 12px; border-radius: 10px; font-size: 13px; }
+        .dp-alert-err { background: var(--dp-err-soft); color: var(--dp-err); border: 1px solid #f4cdd0; }
+        .dp-alert-ok { background: var(--dp-ok-soft); color: var(--dp-ok); border: 1px solid #cfe6d8; }
+        .dp-card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+        .dp-card-head h2 { margin: 0; font-size: 11.5px; text-transform: uppercase; letter-spacing: .7px; color: var(--dp-faint); font-weight: 700; }
+        .dp-refs { flex: 1 1 320px; min-width: 0; font: 11.5px/1.5 ui-monospace, monospace; color: var(--dp-muted); }
+        .dp-refs b { font-weight: 600; color: var(--dp-text); }
+        .dp-card-line2 { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 4px; }
+        .dp-links-inline { display: inline-flex; gap: 12px; }
+        .dp-badge { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; border: 1px solid transparent; background: #f4f2ea; font-size: 11px; font-weight: 600; color: var(--dp-muted); white-space: nowrap; }
+        .dp-badge.queued, .dp-badge.running, .dp-badge.in_progress, .dp-badge.testing { color: var(--dp-warn); background: var(--dp-warn-soft); border-color: #efdcb8; }
+        .dp-badge.finished, .dp-badge.passed { color: var(--dp-ok); background: var(--dp-ok-soft); border-color: #cfe6d8; }
+        .dp-badge.failed, .dp-badge.cancelled, .dp-badge.tests_failed, .dp-badge.deploy_failed { color: var(--dp-err); background: var(--dp-err-soft); border-color: #f4cdd0; }
+        .dp-meta { margin-top: 8px; font: 12px/1.5 ui-monospace, monospace; color: var(--dp-muted); word-break: break-word; }
+        .dp-log { margin: 12px 0 0; padding: 14px; background: var(--dp-surface-2); color: #3a382f; border: 1px solid var(--dp-line); border-radius: 12px; font: 12px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; height: 560px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
         .dp-section { margin-top: 16px; }
         .dp-table { width: 100%; border-collapse: collapse; font-size: 12px; }
-        .dp-table th { text-align: left; font-weight: 600; color: #8b93a7; padding: 8px 10px; border-bottom: 1px solid rgba(0,0,0,.08); white-space: nowrap; }
-        html.dark .dp-table th { border-color: rgba(255,255,255,.08); }
-        .dp-table td { padding: 8px 10px; border-bottom: 1px solid rgba(0,0,0,.05); vertical-align: top; }
-        html.dark .dp-table td { border-color: rgba(255,255,255,.05); }
-        .dp-table .mono { font-family: ui-monospace, monospace; color: #8b93a7; }
-        .dp-link { color: #2563eb; text-decoration: none; white-space: nowrap; }
-        .dp-link:hover { text-decoration: underline; }
+        .dp-table th { text-align: left; font-weight: 600; color: var(--dp-faint); padding: 8px 10px; border-bottom: 1px solid var(--dp-line); white-space: nowrap; text-transform: uppercase; letter-spacing: .4px; font-size: 10.5px; }
+        .dp-table td { padding: 9px 10px; border-bottom: 1px solid var(--dp-line-soft); vertical-align: top; }
+        .dp-table tbody tr:hover td { background: var(--dp-surface-2); }
+        .dp-table .mono { font-family: ui-monospace, monospace; color: var(--dp-muted); }
         .dp-log-link { display: inline-block; margin-top: 6px; font-size: 11px; }
-        @media (max-width: 900px) { .dp-grid4 { grid-template-columns: 1fr 1fr; } .dp-grid2 { grid-template-columns: 1fr; } }
+
+        /* Tom Select, restyled to the light panel */
+        .dp .ts-wrapper { position: relative; }
+        .dp .ts-wrapper .ts-control { border: 1px solid var(--dp-line); border-radius: 10px; background: var(--dp-surface); color: var(--dp-text); padding: 8px 11px; min-height: 37px; box-shadow: none; font-size: 13.5px; }
+        .dp .ts-wrapper.focus .ts-control { border-color: var(--dp-accent); box-shadow: 0 0 0 3px rgba(198, 0, 39, .12); }
+        .dp .ts-wrapper .ts-control > input { color: var(--dp-text); font-size: 13.5px; }
+        .dp .ts-wrapper .ts-control > input::placeholder { color: var(--dp-faint); }
+        .dp .ts-wrapper.single .ts-control:after { border-color: var(--dp-muted) transparent transparent transparent; }
+        .dp .ts-wrapper .ts-control .item { color: var(--dp-text); }
+        .dp .ts-dropdown { background: var(--dp-surface); border: 1px solid var(--dp-line); border-radius: 12px; box-shadow: 0 14px 30px rgba(27, 27, 23, .12); margin-top: 4px; overflow: hidden; font-size: 13.5px; color: var(--dp-text); }
+        .dp .ts-dropdown .option { padding: 8px 12px; }
+        .dp .ts-dropdown .option:hover, .dp .ts-dropdown .option.active { background: var(--dp-accent-soft); color: var(--dp-accent); }
+        .dp .ts-dropdown .option.selected { background: var(--dp-accent-soft); color: var(--dp-accent); font-weight: 600; }
+        .dp .ts-dropdown .no-results { padding: 10px 12px; color: var(--dp-faint); }
+
+        @media (max-width: 900px) { .dp { margin: 0; border-radius: 0; border-left: 0; border-right: 0; } .dp-grid4 { grid-template-columns: 1fr 1fr; } .dp-grid2 { grid-template-columns: 1fr; } }
+        @media (max-width: 560px) { .dp-grid4 { grid-template-columns: 1fr; } }
     </style>
 
     <div class="dp-head">
         <div>
+            <span class="dp-eyebrow">Release · cpu → тесты → сборка → выкатка</span>
             <h1>Deploy stack</h1>
-            <p>Dentelo · docker-compose.coolify.yml · тесты → сборка → выкатка в окружение</p>
+            <p>Dentelo · docker-compose.coolify.yml</p>
         </div>
         <button type="button" class="dp-btn" wire:click="loadBranches" wire:loading.attr="disabled" wire:target="loadBranches">
-            Обновить ветки
+            <span wire:loading.remove wire:target="loadBranches">Обновить ветки</span>
+            <span wire:loading wire:target="loadBranches">Обновляю…</span>
         </button>
     </div>
 
@@ -65,27 +103,33 @@
                 $last = $state['last'] ?? null;
                 $envRefs = $state['env_refs'] ?? [];
                 $badge = $cur['status'] ?? ($last['status'] ?? '');
+                $isProblem = in_array($badge, ['failed', 'cancelled', 'tests_failed', 'deploy_failed'], true);
             @endphp
-            <div class="dp-card">
+            <div class="dp-card {{ $isProblem ? 'dp-accent-card' : '' }}">
                 <div class="dp-card-head">
                     <h2>{{ $envName }}</h2>
+                    <span class="dp-refs">
+                        @if ($cur)
+                            backend <b>{{ $cur['backend'] }}</b> · frontend <b>{{ $cur['frontend'] }}</b> · parser <b>{{ $cur['parser'] }}</b>
+                        @elseif (!empty($envRefs))
+                            env сейчас: backend <b>{{ $envRefs['BACKEND_REF'] ?? '—' }}</b> · frontend <b>{{ $envRefs['FRONTEND_REF'] ?? '—' }}</b> · parser <b>{{ $envRefs['PARSER_REF'] ?? '—' }}</b>
+                        @else
+                            панель ещё не деплоила это окружение
+                        @endif
+                    </span>
                     <span class="dp-badge {{ $badge }}">{{ $badge ?: '—' }}</span>
                 </div>
-                @if ($cur)
-                    <div class="dp-meta">backend: {{ $cur['backend'] }} · frontend: {{ $cur['frontend'] }} · parser: {{ $cur['parser'] }}</div>
-                    <div class="dp-meta">tag: {{ $cur['tag'] }} · {{ !empty($cur['ts']) ? date('Y-m-d H:i', $cur['ts']) : '' }}</div>
-                @else
-                    <div class="dp-meta">панель ещё не деплоила это окружение</div>
-                @endif
-                @if (!empty($envRefs))
-                    <div class="dp-meta">env сейчас: backend {{ $envRefs['BACKEND_REF'] ?? '—' }} · frontend {{ $envRefs['FRONTEND_REF'] ?? '—' }} · parser {{ $envRefs['PARSER_REF'] ?? '—' }}</div>
-                @endif
-                @if (!empty($urls[$envName]))
-                    <div class="dp-links" style="margin-top:8px">
-                        <a class="dp-link" href="{{ $urls[$envName]['api'] }}/login" target="_blank" rel="noopener">API ↗</a>
-                        <a class="dp-link" href="{{ $urls[$envName]['front'] }}" target="_blank" rel="noopener">Front ↗</a>
-                    </div>
-                @endif
+                <div class="dp-meta dp-card-line2">
+                    @if ($cur)
+                        <span>tag: {{ $cur['tag'] }}{{ !empty($cur['ts']) ? ' · ' . date('Y-m-d H:i', $cur['ts']) : '' }}</span>
+                    @endif
+                    @if (!empty($urls[$envName]))
+                        <span class="dp-links-inline">
+                            <a class="dp-link" href="{{ $urls[$envName]['api'] }}/login" target="_blank" rel="noopener">API ↗</a>
+                            <a class="dp-link" href="{{ $urls[$envName]['front'] }}" target="_blank" rel="noopener">Front ↗</a>
+                        </span>
+                    @endif
+                </div>
             </div>
         @endforeach
     </div>
@@ -100,29 +144,17 @@
                     @endforeach
                 </select>
             </div>
-            <div class="dp-field">
+            <div class="dp-field" wire:ignore>
                 <label for="dp-backend">Backend (Dentelo)</label>
-                <select id="dp-backend" class="dp-input" wire:model="backend">
-                    @foreach ($branches['backend'] ?? [] as $branch)
-                        <option value="{{ $branch }}" @selected($backend === $branch)>{{ $branch }}</option>
-                    @endforeach
-                </select>
+                <select id="dp-backend" class="dp-input" data-branch="backend"></select>
             </div>
-            <div class="dp-field">
+            <div class="dp-field" wire:ignore>
                 <label for="dp-frontend">Frontend (dentelo-web)</label>
-                <select id="dp-frontend" class="dp-input" wire:model="frontend">
-                    @foreach ($branches['frontend'] ?? [] as $branch)
-                        <option value="{{ $branch }}" @selected($frontend === $branch)>{{ $branch }}</option>
-                    @endforeach
-                </select>
+                <select id="dp-frontend" class="dp-input" data-branch="frontend"></select>
             </div>
-            <div class="dp-field">
+            <div class="dp-field" wire:ignore>
                 <label for="dp-parser">Parser</label>
-                <select id="dp-parser" class="dp-input" wire:model="parser">
-                    @foreach ($branches['parser'] ?? [] as $branch)
-                        <option value="{{ $branch }}" @selected($parser === $branch)>{{ $branch }}</option>
-                    @endforeach
-                </select>
+                <select id="dp-parser" class="dp-input" data-branch="parser"></select>
             </div>
         </div>
 
@@ -138,7 +170,7 @@
                 <span wire:loading.remove wire:target="deploy">Deploy</span>
                 <span wire:loading wire:target="deploy">Запуск тестов…</span>
             </button>
-            <span style="font-size:12px;color:#8b93a7">Deploy сначала прогоняет тесты (backend phpunit + frontend checks); при падении тестов деплой не запускается. Тесты и их логи — в истории ниже.</span>
+            <span style="font-size:12px;color:var(--dp-muted)">Deploy сначала прогоняет тесты (backend phpunit + frontend checks); при падении тестов деплой не запускается. Тесты и их логи — в истории ниже.</span>
         </div>
 
         @if ($error)
@@ -197,9 +229,85 @@
                         <td class="mono">{{ !empty($row['deployment']) ? $row['deployment'] : '—' }}</td>
                     </tr>
                 @empty
-                    <tr><td colspan="11" style="color:#8b93a7">Пока пусто — сделай деплой.</td></tr>
+                    <tr><td colspan="11" style="color:var(--dp-faint)">Пока пусто — сделай деплой.</td></tr>
                 @endforelse
             </tbody>
         </table>
     </div>
+
+    @script
+    <script>
+        (() => {
+            const fields = ['backend', 'frontend', 'parser'];
+            const controls = {};
+            const signatures = {};
+
+            const optionsFor = (field) => {
+                const branches = $wire.get('branches') || {};
+                return Array.isArray(branches[field]) ? branches[field] : [];
+            };
+
+            const nativeFill = (select, list, value) => {
+                const signature = list.join('\n');
+                if (select.dataset.signature !== signature) {
+                    select.dataset.signature = signature;
+                    select.innerHTML = '';
+                    list.forEach((branch) => {
+                        const option = document.createElement('option');
+                        option.value = branch;
+                        option.textContent = branch;
+                        select.appendChild(option);
+                    });
+                }
+                if (value && list.includes(value)) select.value = value;
+            };
+
+            const syncField = (field) => {
+                const select = document.getElementById('dp-' + field);
+                if (!select) return;
+                const list = optionsFor(field);
+                const wanted = $wire.get(field);
+                const control = controls[field];
+
+                if (!control) {
+                    nativeFill(select, list, wanted);
+                    return;
+                }
+
+                const signature = list.join('\n');
+                if (signatures[field] !== signature) {
+                    const keep = control.getValue();
+                    control.clearOptions();
+                    list.forEach((branch) => control.addOption({ value: branch, text: branch }));
+                    control.refreshOptions(false);
+                    signatures[field] = signature;
+                    const next = list.includes(wanted) ? wanted : (list.includes(keep) ? keep : list[0]);
+                    if (next) control.setValue(next, true);
+                } else if (wanted && control.getValue() !== wanted) {
+                    control.setValue(wanted, true);
+                }
+            };
+
+            const sync = () => fields.forEach(syncField);
+
+            const init = () => {
+                if (typeof window.TomSelect !== 'function') return;
+                fields.forEach((field) => {
+                    const select = document.getElementById('dp-' + field);
+                    if (!select || select.tomselect) return;
+                    controls[field] = new window.TomSelect(select, {
+                        create: false,
+                        maxOptions: null,
+                        placeholder: 'Найти ветку…',
+                        onChange: (value) => { if (value) $wire.set(field, value); },
+                    });
+                });
+            };
+
+            init();
+            sync();
+            Livewire.hook('commit', ({ succeed }) => succeed(() => sync()));
+        })();
+    </script>
+    @endscript
 </div>
