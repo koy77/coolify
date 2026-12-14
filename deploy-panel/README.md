@@ -14,6 +14,8 @@ Runtime data stays in `/srv/deploy-panel` (not in git):
 | `/srv/deploy-panel/cache/branches.json` | branch-list cache |
 | `/srv/deploy-panel/deploys.jsonl` | deploy pipeline history written by the bridge |
 | `/srv/deploy-panel/config/environments.yml` | public URLs/domains and defaults per environment (outside git) |
+| `/srv/deploy-panel/config/active-<env>.json` | active colour (blue/green) and the deployment that switched to it |
+| `/srv/deploy-panel/runs/<id>/deploy.log` | `after-deploy.sh` output for that pipeline |
 | `/srv/deploy-panel/PASSWORD` | HTTP Basic password for the bridge |
 | `/srv/deploy-panel/auth.php` | `password_hash` for the password above |
 
@@ -28,9 +30,43 @@ Runtime data stays in `/srv/deploy-panel` (not in git):
 | `GET ?api=deploy_status&id=...` | pipeline status, test status, log tail |
 | `POST ?api=deploy_start` | internal: called by `deploy-pipeline.sh` after tests pass |
 | `POST ?api=deploy_failed` | internal: called by `deploy-pipeline.sh` when tests fail |
+| `POST ?api=deploy_result` | internal: called by `after-deploy.sh` after the new colour is healthy (or failed) |
 | `GET ?api=deployment&id=...` | deployment status and log tail |
 | `POST ?api=test` | manual test run for the selected refs (diagnostics) |
 | `GET ?api=test_status&id=...` | test status and log tail |
+
+## Blue-green (zero downtime)
+
+An environment with two Coolify applications (colours) deploys with no traffic gap:
+
+1. `perform_deploy` reads the active colour from `config/active-<env>.json` and targets the other
+   one: it writes `RELEASE_TAG`, the refs, the public URLs and that colour's `WEB_PORT` / `FRONT_PORT`.
+2. Coolify builds and starts that colour. The active colour keeps serving; Apache does not move.
+3. `after-deploy.sh` polls the Coolify deployment, then health-checks the new colour on its own
+   ports (`/login` and `/` must answer 200).
+4. Only then it rewrites `/etc/apache2/snippets/dentelo-<env>-{api,front}.conf` to the new ports,
+   runs `apachectl configtest`, `apachectl graceful`, and stores the new active colour.
+5. `?api=deploy_result` marks the pipeline `finished`. A failed deployment or health check leaves
+   Apache untouched (`deploy_failed`): the previous colour keeps serving, no rollback needed.
+
+`config/environments.yml` gets a `colors` map per environment:
+
+```yaml
+    colors:
+      blue:
+        app_uuid: <uuid>
+        api_port: 8281
+        front_port: 8282
+      green:
+        app_uuid: <uuid>
+        api_port: 8283
+        front_port: 8284
+```
+
+The panel runs as root (systemd unit above), so `after-deploy.sh` can write the snippets and reload
+Apache. The first switch after enabling colours logs users out only if the old colour used local
+file sessions; with both colours on the same shared Redis (one `REDIS_DB` and prefix) later switches
+keep sessions.
 
 ## Test run (what `?api=deploy` runs first)
 
@@ -56,6 +92,7 @@ sudo ln -sfn /data/coolify/app/deploy-panel/lib.php              /srv/deploy-pan
 sudo ln -sfn /data/coolify/app/deploy-panel/public/index.php     /srv/deploy-panel/public/index.php
 sudo ln -sfn /data/coolify/app/deploy-panel/run-tests.sh         /srv/deploy-panel/run-tests.sh
 sudo ln -sfn /data/coolify/app/deploy-panel/deploy-pipeline.sh   /srv/deploy-panel/deploy-pipeline.sh
+sudo ln -sfn /data/coolify/app/deploy-panel/after-deploy.sh     /srv/deploy-panel/after-deploy.sh
 sudo ln -sfn /data/coolify/app/deploy-panel/refresh-branches.sh  /srv/deploy-panel/refresh-branches.sh
 sudo cp /data/coolify/app/deploy-panel/config/environments.example.yml /srv/deploy-panel/config/environments.yml
 ```
