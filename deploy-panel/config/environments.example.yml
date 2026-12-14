@@ -4,8 +4,9 @@
 # The DB is not listed here: every stack keeps the DB_* variables of its Coolify app. The beta
 # app and its clones connect to the host MariaDB through /run/mysqld (DB_SOCKET), database "beta".
 environments:
-  beta:
+  beta1:
     app_uuid: bnyhcjkqt6wssuzqbypk1cee
+    environment_uuid: l511ixvkpquutxdgubvhv37j
     api_url: https://preprod.dentelo.fr
     front_url: https://dev.dentelo.fr
     api_port: 8281
@@ -31,6 +32,7 @@ environments:
         front_port: 8284
   beta2:
     app_uuid: snjn6mlxq0eyhf3odyiodzbz
+    environment_uuid: hipc8jtynch8gb1lny5nj9ov
     api_url: http://116.202.179.95:8181
     front_url: http://116.202.179.95:8182
     api_port: 8181
@@ -44,6 +46,7 @@ environments:
       parser: master
   beta3:
     app_uuid: ypjhqqcgxkmzb68vvyebu66e
+    environment_uuid: 9kmhhcikhshhvgfyrexoitbo
     api_url: http://116.202.179.95:8183
     front_url: http://116.202.179.95:8184
     api_port: 8183
@@ -57,6 +60,7 @@ environments:
       parser: master
   production:
     app_uuid: zqvu1ktkthnj5sw7lukakftl
+    environment_uuid: gxcccirplzphxjofbcudnetr
     api_url: http://116.202.179.95:8185
     front_url: http://116.202.179.95:8186
     api_port: 8185
