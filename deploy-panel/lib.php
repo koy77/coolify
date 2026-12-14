@@ -199,6 +199,7 @@ function normalize_apps(array $environments): array
             ],
             'api_port' => (int) ($meta['api_port'] ?? 0),
             'front_port' => (int) ($meta['front_port'] ?? 0),
+            'environment_uuid' => (string) ($meta['environment_uuid'] ?? ''),
         ];
     }
 
@@ -738,13 +739,22 @@ function overview(): array
     refresh_active_deploys();
 
     $urls = [];
+    global $CONFIG;
     foreach (apps_config() as $name => $meta) {
+        $colorApps = [];
+        foreach (env_colors($meta) as $colorName => $color) {
+            $colorApps[(string) $colorName] = (string) ($color['uuid'] ?? '');
+        }
         $urls[$name] = [
             'api' => $meta['api'],
             'front' => $meta['front'],
             'domains' => $meta['domains'] ?? [],
             'active_color' => env_active_color($name, $meta),
             'colors' => array_keys(env_colors($meta)),
+            'color_apps' => $colorApps,
+            'app_uuid' => (string) ($meta['uuid'] ?? ''),
+            'project_uuid' => (string) ($CONFIG['project_uuid'] ?? ''),
+            'environment_uuid' => (string) ($meta['environment_uuid'] ?? ''),
         ];
     }
 

@@ -131,9 +131,25 @@
                         <span>tag: {{ $cur['tag'] }}{{ !empty($cur['ts']) ? ' · ' . date('Y-m-d H:i', $cur['ts']) : '' }}</span>
                     @endif
                     @if (!empty($urls[$envName]))
+                        @php
+                            $envUrl = (string) ($urls[$envName]['project_uuid'] ?? '');
+                            $envUuid = (string) ($urls[$envName]['environment_uuid'] ?? '');
+                            $colorApps = is_array($urls[$envName]['color_apps'] ?? null) ? $urls[$envName]['color_apps'] : [];
+                        @endphp
                         <span class="dp-links-inline">
                             <a class="dp-link" href="{{ $urls[$envName]['api'] }}/login" target="_blank" rel="noopener">API ↗</a>
                             <a class="dp-link" href="{{ $urls[$envName]['front'] }}" target="_blank" rel="noopener">Front ↗</a>
+                            @if ($envUrl !== '' && $envUuid !== '')
+                                @forelse ($colorApps as $colorName => $colorUuid)
+                                    @if ($colorUuid !== '')
+                                        <a class="dp-link dp-link-env" href="/project/{{ $envUrl }}/environment/{{ $envUuid }}/application/{{ $colorUuid }}/environment-variables" target="_blank" rel="noopener">{{ $colorName }} ↗</a>
+                                    @endif
+                                @empty
+                                    @if (!empty($urls[$envName]['app_uuid']))
+                                        <a class="dp-link dp-link-env" href="/project/{{ $envUrl }}/environment/{{ $envUuid }}/application/{{ $urls[$envName]['app_uuid'] }}/environment-variables" target="_blank" rel="noopener">env ↗</a>
+                                    @endif
+                                @endforelse
+                            @endif
                         </span>
                     @endif
                 </div>
