@@ -32,6 +32,22 @@ Runtime data stays in `/srv/deploy-panel` (not in git):
 | `POST ?api=test` | manual test run for the selected refs (diagnostics) |
 | `GET ?api=test_status&id=...` | test status and log tail |
 
+## Test run (what `?api=deploy` runs first)
+
+`run-tests.sh` clones `dentelo-infra` `master`, fetches the selected refs and builds **the images the
+deploy will run** (`docker-compose.coolify.yml`: api, web, front, parser). The suites run in two test
+images built from the same Dockerfiles:
+
+- `docker/php/api.Dockerfile`, stage `test`: the same PHP base, extensions and ini as the production
+  image, plus the dev dependencies and `tests/`. `phpunit` runs there against the throwaway MariaDB
+  of `docker-compose.ci.yml` (`dentelo_test`), never against an environment database.
+- `docker/front/Dockerfile`, stage `build`: the source tree with dev dependencies. `tsc --noEmit`,
+  lint and `npm test` run there.
+
+The production images are built `--no-dev` and without `tests/`: the test stages exist only for this
+gate and are never deployed. The front build needs a non-empty `NEXT_PUBLIC_IMAGE_HOSTNAME`, because
+`next.config.mjs` puts it into `images.remotePatterns`.
+
 ## Server setup (one time)
 
 ```bash
