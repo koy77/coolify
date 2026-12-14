@@ -108,18 +108,20 @@
             @php
                 $cur = $state['current'] ?? null;
                 $last = $state['last'] ?? null;
+                $shown = $cur ?? $last;
                 $envRefs = $state['env_refs'] ?? [];
-                $badge = $cur['status'] ?? ($last['status'] ?? '');
+                $badge = $shown['status'] ?? '';
                 $isProblem = in_array($badge, ['failed', 'cancelled', 'tests_failed', 'deploy_failed'], true);
+                $refsLine = $shown
+                    ? ['backend' => ($shown['backend'] ?? '') ?: '—', 'frontend' => ($shown['frontend'] ?? '') ?: '—', 'parser' => ($shown['parser'] ?? '') ?: '—']
+                    : (empty($envRefs) ? null : ['backend' => ($envRefs['BACKEND_REF'] ?? '') ?: '—', 'frontend' => ($envRefs['FRONTEND_REF'] ?? '') ?: '—', 'parser' => ($envRefs['PARSER_REF'] ?? '') ?: '—']);
             @endphp
             <div class="dp-card {{ $isProblem ? 'dp-accent-card' : '' }} {{ strcasecmp($envName, 'production') === 0 ? 'dp-prod-card' : '' }}">
                 <div class="dp-card-head">
                     <h2>{{ $envName }}</h2>
                     <span class="dp-refs">
-                        @if ($cur)
-                            backend <b>{{ $cur['backend'] }}</b> · frontend <b>{{ $cur['frontend'] }}</b> · parser <b>{{ $cur['parser'] }}</b>
-                        @elseif (!empty($envRefs))
-                            env сейчас: backend <b>{{ $envRefs['BACKEND_REF'] ?? '—' }}</b> · frontend <b>{{ $envRefs['FRONTEND_REF'] ?? '—' }}</b> · parser <b>{{ $envRefs['PARSER_REF'] ?? '—' }}</b>
+                        @if ($refsLine)
+                            backend <b>{{ $refsLine['backend'] }}</b> · frontend <b>{{ $refsLine['frontend'] }}</b> · parser <b>{{ $refsLine['parser'] }}</b>
                         @else
                             панель ещё не деплоила это окружение
                         @endif
@@ -127,14 +129,15 @@
                     <span class="dp-badge {{ $badge }}">{{ $badge ?: '—' }}</span>
                 </div>
                 <div class="dp-meta dp-card-line2">
-                    @if ($cur)
-                        <span>tag: {{ $cur['tag'] }}{{ !empty($cur['ts']) ? ' · ' . date('Y-m-d H:i', $cur['ts']) : '' }}</span>
+                    @if ($shown && !empty($shown['tag']))
+                        <span>tag: {{ $shown['tag'] }}{{ !empty($shown['ts']) ? ' · ' . date('Y-m-d H:i', $shown['ts']) : '' }}</span>
                     @endif
                     @if (!empty($urls[$envName]))
                         @php
                             $envUrl = (string) ($urls[$envName]['project_uuid'] ?? '');
                             $envUuid = (string) ($urls[$envName]['environment_uuid'] ?? '');
                             $colorApps = is_array($urls[$envName]['color_apps'] ?? null) ? $urls[$envName]['color_apps'] : [];
+                            $colorLabels = ['blue' => 'env1', 'green' => 'env2'];
                         @endphp
                         <span class="dp-links-inline">
                             <a class="dp-link" href="{{ $urls[$envName]['api'] }}/login" target="_blank" rel="noopener">API ↗</a>
@@ -142,7 +145,7 @@
                             @if ($envUrl !== '' && $envUuid !== '')
                                 @forelse ($colorApps as $colorName => $colorUuid)
                                     @if ($colorUuid !== '')
-                                        <a class="dp-link dp-link-env" href="/project/{{ $envUrl }}/environment/{{ $envUuid }}/application/{{ $colorUuid }}/environment-variables" target="_blank" rel="noopener">{{ $colorName }} ↗</a>
+                                        <a class="dp-link dp-link-env" href="/project/{{ $envUrl }}/environment/{{ $envUuid }}/application/{{ $colorUuid }}/environment-variables" target="_blank" rel="noopener">{{ $colorLabels[$colorName] ?? $colorName }} ↗</a>
                                     @endif
                                 @empty
                                     @if (!empty($urls[$envName]['app_uuid']))
