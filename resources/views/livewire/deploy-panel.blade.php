@@ -31,6 +31,11 @@
         .dp-head p { margin: 6px 0 0; font-size: 12.5px; color: var(--dp-muted); }
         .dp-card { border: 1px solid var(--dp-line); border-radius: 16px; padding: 18px 20px; background: var(--dp-surface); }
         .dp-card.dp-accent-card { background: var(--dp-accent-wash); border-color: #f6dfe1; }
+        /* Production selection: the release card and the env card go warning-red. */
+        .dp-card.dp-prod { background: #fffafa; border-color: #e9b0b6; box-shadow: 0 0 0 3px rgba(198, 0, 39, .07); }
+        .dp-card.dp-prod-card { background: #fff9fa; border-color: #f0cdd1; }
+        .dp-card.dp-prod-card .dp-card-head h2 { color: var(--dp-accent); }
+        .dp-prod-note { display: inline-flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 10px; background: var(--dp-err-soft); border: 1px solid #f4cdd0; color: var(--dp-err); font-size: 12.5px; font-weight: 700; }
         .dp-grid4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
         .dp-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
         .dp-grid2.cards { margin-top: 0; }
@@ -107,7 +112,7 @@
                 $badge = $cur['status'] ?? ($last['status'] ?? '');
                 $isProblem = in_array($badge, ['failed', 'cancelled', 'tests_failed', 'deploy_failed'], true);
             @endphp
-            <div class="dp-card {{ $isProblem ? 'dp-accent-card' : '' }}">
+            <div class="dp-card {{ $isProblem ? 'dp-accent-card' : '' }} {{ strcasecmp($envName, 'production') === 0 ? 'dp-prod-card' : '' }}">
                 <div class="dp-card-head">
                     <h2>{{ $envName }}</h2>
                     <span class="dp-refs">
@@ -136,7 +141,7 @@
         @endforeach
     </div>
 
-    <div class="dp-card dp-section">
+    <div class="dp-card dp-section {{ strcasecmp($env, 'production') === 0 ? 'dp-prod' : '' }}">
         <div class="dp-grid4">
             <div class="dp-field">
                 <label for="dp-env">Environment</label>
@@ -172,6 +177,9 @@
                 <span wire:loading.remove wire:target="deploy">Deploy</span>
                 <span wire:loading wire:target="deploy">Запуск тестов…</span>
             </button>
+            @if (strcasecmp($env, 'production') === 0)
+                <span class="dp-prod-note">⚠ Production — обновление боевого окружения</span>
+            @endif
         </div>
 
         @if ($error)
