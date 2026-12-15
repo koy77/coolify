@@ -224,6 +224,9 @@
         @if ($testRun)
             <a class="dp-link dp-log-link" href="{{ route('deploy-panel.test-log', $testRun) }}" target="_blank" rel="noopener">полный лог тестов ↗</a>
         @endif
+        @if ($deployment)
+            <a class="dp-link dp-log-link" href="{{ route('deploy-panel.deploy-log', $deployment) }}" target="_blank" rel="noopener">полный лог деплоя ↗</a>
+        @endif
         <pre class="dp-log" id="dp-log">{{ $pipelineLog ?: ($deploymentLog ?: '—') }}</pre>
     </div>
 
@@ -253,7 +256,12 @@
                                 <a class="dp-link dp-log-link" href="{{ route('deploy-panel.test-log', $row['test_run']) }}" target="_blank" rel="noopener">лог ↗</a>
                             @endif
                         </td>
-                        <td><span class="dp-badge {{ $row['status'] ?? '' }}">{{ $row['status'] ?? '' }}</span></td>
+                        <td>
+                            <span class="dp-badge {{ $row['status'] ?? '' }}">{{ $row['status'] ?? '' }}</span>
+                            @if (!empty($row['deployment']))
+                                <a class="dp-link dp-log-link" href="{{ route('deploy-panel.deploy-log', $row['deployment']) }}" target="_blank" rel="noopener">лог ↗</a>
+                            @endif
+                        </td>
                         <td class="mono">{{ !empty($row['deployment']) ? $row['deployment'] : '—' }}</td>
                     </tr>
                 @empty
@@ -347,13 +355,30 @@
 
             // Poll from here, not with wire:poll: a server round-trip while a branch
             // select is focused re-renders the card and swallows the typed query.
+            // Auto-scroll the current log only while the reader is at the bottom. Scrolling up keeps
+            // the position so past lines can be read; returning to the bottom re-attaches it.
+            const nearBottom = (log) => log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+            document.addEventListener('scroll', (event) => {
+                const log = event.target;
+                if (log && log.id === 'dp-log') log.dataset.dpStick = nearBottom(log) ? '1' : '0';
+            }, true);
+            document.addEventListener('click', (event) => {
+                if (event.target.closest && event.target.closest('[wire\\:click="deploy"]')) {
+                    const log = document.getElementById('dp-log');
+                    if (log) log.dataset.dpStick = '1';
+                }
+            }, true);
+
             let polling = false;
             const tick = async () => {
                 if (polling || isSearching()) return;
                 polling = true;
                 try { await $wire.poll(); } catch (error) { /* page may be gone */ } finally { polling = false; }
                 const log = document.getElementById('dp-log');
-                if (log) log.scrollTop = log.scrollHeight;
+                if (log) {
+                    if (log.dataset.dpStick === undefined) log.dataset.dpStick = '1';
+                    if (log.dataset.dpStick === '1') log.scrollTop = log.scrollHeight;
+                }
             };
             if (window.__dpPollTimer) clearInterval(window.__dpPollTimer);
             window.__dpPollTimer = setInterval(tick, 3000);
