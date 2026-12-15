@@ -586,9 +586,12 @@ class ApplicationDeploymentJob implements ShouldBeEncrypted, ShouldQueue
 
             // Keep only the newest images of the application after a successful deployment.
             // The cleanup itself is queued; a failure here must never change the deployment result.
+            // Do not run the full cleanup here: it prunes the build cache and base images, so the
+            // next deploy-panel test run would rebuild and re-pull everything. The full cleanup
+            // stays on its schedule or runs manually.
             try {
                 if ($this->application_deployment_queue->status === ApplicationDeploymentStatus::FINISHED->value) {
-                    CleanupDocker::dispatch($this->server);
+                    CleanupDocker::dispatchApplicationImages($this->server);
                 }
             } catch (Exception $e) {
                 \Log::warning('Failed to dispatch image retention cleanup for deployment '.$this->deployment_uuid.': '.$e->getMessage());

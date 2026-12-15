@@ -126,6 +126,16 @@ class CleanupDocker implements ShouldBeUnique
         static::dispatch($server, false, false, true);
     }
 
+    /**
+     * After a deployment keep only the newest images of each application (rollback window), without
+     * the build cache and base image prune that a full cleanup does. The full cleanup stays on its
+     * schedule or runs manually.
+     */
+    public static function dispatchApplicationImages(Server $server): void
+    {
+        static::dispatch($server, false, false, false, false, true);
+    }
+
     public function getJobUniqueId(Server $server): string
     {
         return $server->uuid;
@@ -153,8 +163,10 @@ class CleanupDocker implements ShouldBeUnique
     /**
      * @param  bool  $pruneBuildCacheDuringDeployment  Also prune the build caches while a deployment is active
      *                                                 (a manual cleanup). Otherwise they stay until the next run.
+     * @param  bool  $applicationImagesOnly  Keep only the newest images of each application: no container
+     *                                       or image prune and no build cache prune.
      */
-    public function handle(Server $server, bool $deleteUnusedVolumes = false, bool $deleteUnusedNetworks = false, bool $onlyAboveThreshold = false, bool $pruneBuildCacheDuringDeployment = false)
+    public function handle(Server $server, bool $deleteUnusedVolumes = false, bool $deleteUnusedNetworks = false, bool $onlyAboveThreshold = false, bool $pruneBuildCacheDuringDeployment = false, bool $applicationImagesOnly = false)
     {
         $this->deadline = now()->getTimestamp() + self::REMOTE_COMMANDS_DEADLINE;
 
@@ -178,6 +190,10 @@ class CleanupDocker implements ShouldBeUnique
         // Clean up old application images while preserving N most recent for rollback
         $applicationCleanupLog = $this->cleanupApplicationImages($server, $applications);
         $cleanupLog = array_merge($cleanupLog, $applicationCleanupLog);
+
+        if ($applicationImagesOnly) {
+            return $cleanupLog;
+        }
 
         // Build image prune command that excludes application images and current Coolify infrastructure images
         // This ensures we clean up non-Coolify images while preserving rollback images and current helper image
