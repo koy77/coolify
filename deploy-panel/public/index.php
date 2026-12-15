@@ -261,6 +261,14 @@ if ($api !== null) {
         json_out(['ok' => true, 'run' => $id, 'log' => test_log($id)]);
     }
 
+    if ($api === 'deploy_log') {
+        $id = (string) ($_GET['id'] ?? '');
+        if (! preg_match('/^[a-z0-9]{10,40}$/', $id)) {
+            json_out(['ok' => false, 'error' => 'Invalid deployment id'], 400);
+        }
+        json_out(['ok' => true, 'deployment' => $id, 'log' => deployment_log_full($id)]);
+    }
+
     json_out(['ok' => false, 'error' => 'Unknown API method'], 404);
 }
 ?><!doctype html>

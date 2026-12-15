@@ -786,7 +786,30 @@ function deployment_logs(string $id): string
     }
     $text = (string) preg_replace('/\x1b\[[0-9;]*[A-Za-z]/', '', $text);
 
-    return mb_substr($text, -14000);
+    return mb_substr($text, -60000);
+}
+
+/** Full deployment log for the stand-alone log page (up to ~2 MB, no tail cut). */
+function deployment_log_full(string $id): string
+{
+    if (!preg_match('/^[a-z0-9]{10,40}$/', $id)) {
+        return '';
+    }
+    $sql = "select right(coalesce(logs,''), 2000000) from application_deployment_queues"
+        . " where deployment_uuid='" . $id . "' limit 1";
+    $raw = (string) shell_exec('docker exec coolify-db psql -U coolify -d coolify -tAc ' . escapeshellarg($sql) . ' 2>/dev/null');
+    $entries = json_decode(trim($raw), true);
+    if (!is_array($entries)) {
+        return '';
+    }
+    $text = '';
+    foreach ($entries as $entry) {
+        if (isset($entry['output'])) {
+            $text .= $entry['output'];
+        }
+    }
+
+    return (string) preg_replace('/\x1b\[[0-9;]*[A-Za-z]/', '', $text);
 }
 
 function test_status(string $id): array
@@ -796,7 +819,7 @@ function test_status(string $id): array
     }
     $dir = RUNS_DIR . '/' . $id;
     $status = trim((string) @file_get_contents($dir . '/status'));
-    $log = (string) shell_exec('tail -c 14000 ' . escapeshellarg($dir . '/test.log') . ' 2>/dev/null');
+    $log = (string) shell_exec('tail -c 60000 ' . escapeshellarg($dir . '/test.log') . ' 2>/dev/null');
     $log = (string) preg_replace('/\x1b\[[0-9;]*[A-Za-z]/', '', $log);
 
     return ['status' => $status !== '' ? $status : 'unknown', 'log' => $log];
