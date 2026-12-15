@@ -65,7 +65,7 @@
         .dp-badge.finished, .dp-badge.passed { color: var(--dp-ok); background: var(--dp-ok-soft); border-color: #cfe6d8; }
         .dp-badge.failed, .dp-badge.cancelled, .dp-badge.tests_failed, .dp-badge.deploy_failed { color: var(--dp-err); background: var(--dp-err-soft); border-color: #f4cdd0; }
         .dp-meta { margin-top: 8px; font: 12px/1.5 ui-monospace, monospace; color: var(--dp-muted); word-break: break-word; }
-        .dp-log { margin: 12px 0 0; padding: 14px; background: var(--dp-surface-2); color: #3a382f; border: 1px solid var(--dp-line); border-radius: 12px; font: 12px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; height: 560px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
+        .dp-log { margin: 12px 0 0; padding: 14px; background: var(--dp-surface-2); color: #3a382f; border: 1px solid var(--dp-line); border-radius: 12px; font: 12px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; height: 560px; overflow: auto; overscroll-behavior: contain; overflow-anchor: none; white-space: pre-wrap; word-break: break-word; }
         .dp-section { margin-top: 16px; }
         .dp-table { width: 100%; border-collapse: collapse; font-size: 12px; }
         .dp-table th { text-align: left; font-weight: 600; color: var(--dp-faint); padding: 8px 10px; border-bottom: 1px solid var(--dp-line); white-space: nowrap; text-transform: uppercase; letter-spacing: .4px; font-size: 10.5px; }
@@ -227,7 +227,7 @@
         @if ($deployment)
             <a class="dp-link dp-log-link" href="{{ route('deploy-panel.deploy-log', $deployment) }}" target="_blank" rel="noopener">полный лог деплоя ↗</a>
         @endif
-        <pre class="dp-log" id="dp-log">{{ $pipelineLog ?: ($deploymentLog ?: '—') }}</pre>
+        <pre class="dp-log" id="dp-log" wire:ignore>{{ $pipelineLog ?: ($deploymentLog ?: '—') }}</pre>
     </div>
 
     <div class="dp-card dp-section">
@@ -355,30 +355,44 @@
 
             // Poll from here, not with wire:poll: a server round-trip while a branch
             // select is focused re-renders the card and swallows the typed query.
-            // Auto-scroll the current log only while the reader is at the bottom. Scrolling up keeps
-            // the position so past lines can be read; returning to the bottom re-attaches it.
+            //
+            // The log <pre> is wire:ignore, so Livewire never swaps the node under the reader.
+            // We write its text after each poll and keep the scroll position unless the reader is
+            // at the bottom (or just started a deploy).
+            if (window.__dpLogStick === undefined) window.__dpLogStick = true;
             const nearBottom = (log) => log.scrollHeight - log.scrollTop - log.clientHeight < 40;
-            document.addEventListener('scroll', (event) => {
-                const log = event.target;
-                if (log && log.id === 'dp-log') log.dataset.dpStick = nearBottom(log) ? '1' : '0';
-            }, true);
-            document.addEventListener('click', (event) => {
-                if (event.target.closest && event.target.closest('[wire\\:click="deploy"]')) {
-                    const log = document.getElementById('dp-log');
-                    if (log) log.dataset.dpStick = '1';
+            if (!window.__dpLogBound) {
+                window.__dpLogBound = true;
+                document.addEventListener('scroll', (event) => {
+                    const log = event.target;
+                    if (log && log.id === 'dp-log') window.__dpLogStick = nearBottom(log);
+                }, true);
+                document.addEventListener('click', (event) => {
+                    if (event.target.closest && event.target.closest('[wire\\:click="deploy"]')) {
+                        window.__dpLogStick = true;
+                    }
+                }, true);
+            }
+            const syncLog = () => {
+                const log = document.getElementById('dp-log');
+                if (!log) return;
+                const text = String($wire.get('pipelineLog') || $wire.get('deploymentLog') || '—');
+                if (log.textContent !== text) {
+                    const previousTop = log.scrollTop;
+                    log.textContent = text;
+                    log.scrollTop = window.__dpLogStick ? log.scrollHeight : previousTop;
+                } else if (window.__dpLogStick) {
+                    log.scrollTop = log.scrollHeight;
                 }
-            }, true);
+            };
+            syncLog();
 
             let polling = false;
             const tick = async () => {
                 if (polling || isSearching()) return;
                 polling = true;
                 try { await $wire.poll(); } catch (error) { /* page may be gone */ } finally { polling = false; }
-                const log = document.getElementById('dp-log');
-                if (log) {
-                    if (log.dataset.dpStick === undefined) log.dataset.dpStick = '1';
-                    if (log.dataset.dpStick === '1') log.scrollTop = log.scrollHeight;
-                }
+                syncLog();
             };
             if (window.__dpPollTimer) clearInterval(window.__dpPollTimer);
             window.__dpPollTimer = setInterval(tick, 3000);
