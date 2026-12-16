@@ -14,8 +14,9 @@ Runtime data stays in `/srv/deploy-panel` (not in git):
 | `/srv/deploy-panel/cache/branches.json` | branch-list cache |
 | `/srv/deploy-panel/deploys.jsonl` | deploy pipeline history written by the bridge |
 | `/srv/deploy-panel/config/environments.yml` | public URLs/domains and defaults per environment (outside git) |
-| `/srv/deploy-panel/config/active-<env>.json` | active colour (blue/green) and the deployment that switched to it |
+| `/srv/deploy-panel/config/active-<env>.json` | active colour (blue/green), the deployment that switched to it and `rolled_back_from` after a rollback |
 | `/srv/deploy-panel/runs/<id>/deploy.log` | `after-deploy.sh` output for that pipeline |
+| `/srv/deploy-panel/.rollback-<env>.lock` | lock held while a one-click rollback switches Apache |
 | `/srv/deploy-panel/PASSWORD` | HTTP Basic password for the bridge |
 | `/srv/deploy-panel/auth.php` | `password_hash` for the password above |
 
@@ -31,6 +32,7 @@ Runtime data stays in `/srv/deploy-panel` (not in git):
 | `POST ?api=deploy_start` | internal: called by `deploy-pipeline.sh` after tests pass |
 | `POST ?api=deploy_failed` | internal: called by `deploy-pipeline.sh` when tests fail |
 | `POST ?api=deploy_result` | internal: called by `after-deploy.sh` after the new colour is healthy (or failed) |
+| `POST ?api=rollback` | one-click rollback of a blue-green env: health-check the previous colour, flip Apache, update `active-<env>.json` |
 | `GET ?api=deployment&id=...` | deployment status and log tail |
 | `POST ?api=test` | manual test run for the selected refs (diagnostics) |
 | `GET ?api=test_status&id=...` | test status and log tail |
@@ -48,6 +50,13 @@ An environment with two Coolify applications (colours) deploys with no traffic g
    runs `apachectl configtest`, `apachectl graceful`, and stores the new active colour.
 5. `?api=deploy_result` marks the pipeline `finished`. A failed deployment or health check leaves
    Apache untouched (`deploy_failed`): the previous colour keeps serving, no rollback needed.
+
+Rollback (`POST ?api=rollback {"env":"beta2"}`, button on every stack card with colours) goes the
+other way in one step: `rollback.sh` health-checks the previous colour on its own ports, atomically
+rewrites both snippets, runs `apachectl configtest && apachectl graceful` (restoring the previous
+snippets on failure) and writes `active-<env>.json` with `rolled_back_from`. It refuses while a
+deploy pipeline of that env is running. Stack cards show the active colour and the release of that
+colour; single-app envs (production) have no button.
 
 `config/environments.yml` gets a `colors` map per environment:
 
@@ -93,6 +102,7 @@ sudo ln -sfn /data/coolify/app/deploy-panel/public/index.php     /srv/deploy-pan
 sudo ln -sfn /data/coolify/app/deploy-panel/run-tests.sh         /srv/deploy-panel/run-tests.sh
 sudo ln -sfn /data/coolify/app/deploy-panel/deploy-pipeline.sh   /srv/deploy-panel/deploy-pipeline.sh
 sudo ln -sfn /data/coolify/app/deploy-panel/after-deploy.sh     /srv/deploy-panel/after-deploy.sh
+sudo ln -sfn /data/coolify/app/deploy-panel/rollback.sh        /srv/deploy-panel/rollback.sh
 sudo ln -sfn /data/coolify/app/deploy-panel/refresh-branches.sh  /srv/deploy-panel/refresh-branches.sh
 sudo cp /data/coolify/app/deploy-panel/config/environments.example.yml /srv/deploy-panel/config/environments.yml
 ```

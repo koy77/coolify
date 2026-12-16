@@ -90,6 +90,21 @@ if ($api !== null) {
         ]);
     }
 
+    // One-click rollback: switch Apache back to the other colour of a blue-green
+    // environment. The script health-checks that colour before touching Apache.
+    if ($api === 'rollback') {
+        $body = json_decode((string) file_get_contents('php://input'), true);
+        if (!is_array($body)) {
+            json_out(['ok' => false, 'error' => 'Invalid JSON'], 400);
+        }
+        $env = (string) ($body['env'] ?? '');
+        if (!isset(apps_config()[$env])) {
+            json_out(['ok' => false, 'error' => 'Unknown environment'], 400);
+        }
+        $res = perform_rollback($env);
+        json_out($res, ($res['ok'] ?? false) ? 200 : 409);
+    }
+
     // Internal: called by deploy-pipeline.sh after the tests passed.
     if ($api === 'deploy_start') {
         $body = json_decode((string) file_get_contents('php://input'), true);

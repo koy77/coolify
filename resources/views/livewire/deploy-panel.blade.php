@@ -58,7 +58,14 @@
         .dp-card-head h2 { margin: 0; font-size: 11.5px; text-transform: uppercase; letter-spacing: .7px; color: var(--dp-faint); font-weight: 700; }
         .dp-refs { flex: 1 1 320px; min-width: 0; font: 11.5px/1.5 ui-monospace, monospace; color: var(--dp-muted); }
         .dp-refs b { font-weight: 600; color: var(--dp-text); }
-        .dp-card-line2 { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 4px; }
+        .dp-card-line2 { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 4px; }
+        .dp-card-meta { display: inline-flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+        .dp-active { color: var(--dp-muted); font-size: 11.5px; }
+        .dp-active b { color: var(--dp-text); font-weight: 600; }
+        .dp-card-actions { display: inline-flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: flex-end; }
+        .dp-btn-sm { padding: 4px 10px; font-size: 11.5px; border-radius: 8px; line-height: 1.4; }
+        .dp-btn-rollback { color: var(--dp-accent); border-color: #e8bfc4; background: var(--dp-accent-wash); font-weight: 600; }
+        .dp-btn-rollback:hover:not(:disabled) { background: var(--dp-accent-soft); border-color: var(--dp-accent); }
         .dp-links-inline { display: inline-flex; gap: 12px; }
         .dp-badge { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; border: 1px solid transparent; background: #f4f2ea; font-size: 11px; font-weight: 600; color: var(--dp-muted); white-space: nowrap; }
         .dp-badge.queued, .dp-badge.running, .dp-badge.in_progress, .dp-badge.testing { color: var(--dp-warn); background: var(--dp-warn-soft); border-color: #efdcb8; }
@@ -115,8 +122,18 @@
                 $refsLine = $shown
                     ? ['backend' => ($shown['backend'] ?? '') ?: '—', 'frontend' => ($shown['frontend'] ?? '') ?: '—', 'parser' => ($shown['parser'] ?? '') ?: '—']
                     : (empty($envRefs) ? null : ['backend' => ($envRefs['BACKEND_REF'] ?? '') ?: '—', 'frontend' => ($envRefs['FRONTEND_REF'] ?? '') ?: '—', 'parser' => ($envRefs['PARSER_REF'] ?? '') ?: '—']);
+                $envUrls = $urls[$envName] ?? [];
+                $activeColor = (string) ($envUrls['active_color'] ?? '');
+                $envColors = is_array($envUrls['colors'] ?? null) ? $envUrls['colors'] : [];
+                $rollbackColor = '';
+                foreach ($envColors as $colorName) {
+                    if ((string) $colorName !== $activeColor) {
+                        $rollbackColor = (string) $colorName;
+                        break;
+                    }
+                }
             @endphp
-            <div class="dp-card {{ $isProblem ? 'dp-accent-card' : '' }} {{ strcasecmp($envName, 'production') === 0 ? 'dp-prod-card' : '' }}">
+            <div class="dp-card {{ $isProblem ? 'dp-accent-card' : '' }} {{ strcasecmp($envName, 'production') === 0 ? 'dp-prod-card' : '' }}" wire:key="card-{{ $envName }}">
                 <div class="dp-card-head">
                     <h2>{{ $envName }}</h2>
                     <span class="dp-refs">
@@ -129,29 +146,44 @@
                     <span class="dp-badge {{ $badge }}">{{ $badge ?: '—' }}</span>
                 </div>
                 <div class="dp-meta dp-card-line2">
-                    @if ($shown && !empty($shown['tag']))
-                        <span>tag: {{ $shown['tag'] }}{{ !empty($shown['ts']) ? ' · ' . date('Y-m-d H:i', $shown['ts']) : '' }}</span>
+                    @if ($activeColor !== '' || ($shown && !empty($shown['tag'])))
+                        <span class="dp-card-meta">
+                            @if ($activeColor !== '')
+                                <span class="dp-active">active: <b>{{ $activeColor }}</b></span>
+                            @endif
+                            @if ($shown && !empty($shown['tag']))
+                                <span>tag: {{ $shown['tag'] }}{{ !empty($shown['ts']) ? ' · ' . date('Y-m-d H:i', $shown['ts']) : '' }}</span>
+                            @endif
+                        </span>
                     @endif
-                    @if (!empty($urls[$envName]))
+                    @if (!empty($envUrls))
                         @php
-                            $envUrl = (string) ($urls[$envName]['project_uuid'] ?? '');
-                            $envUuid = (string) ($urls[$envName]['environment_uuid'] ?? '');
-                            $colorApps = is_array($urls[$envName]['color_apps'] ?? null) ? $urls[$envName]['color_apps'] : [];
+                            $envUrl = (string) ($envUrls['project_uuid'] ?? '');
+                            $envUuid = (string) ($envUrls['environment_uuid'] ?? '');
+                            $colorApps = is_array($envUrls['color_apps'] ?? null) ? $envUrls['color_apps'] : [];
                             $colorLabels = ['blue' => 'env1', 'green' => 'env2'];
                         @endphp
-                        <span class="dp-links-inline">
-                            <a class="dp-link" href="{{ $urls[$envName]['api'] }}/login" target="_blank" rel="noopener">API ↗</a>
-                            <a class="dp-link" href="{{ $urls[$envName]['front'] }}" target="_blank" rel="noopener">Front ↗</a>
-                            @if ($envUrl !== '' && $envUuid !== '')
-                                @forelse ($colorApps as $colorName => $colorUuid)
-                                    @if ($colorUuid !== '')
-                                        <a class="dp-link dp-link-env" href="/project/{{ $envUrl }}/environment/{{ $envUuid }}/application/{{ $colorUuid }}/environment-variables" target="_blank" rel="noopener">{{ $colorLabels[$colorName] ?? $colorName }} ↗</a>
-                                    @endif
-                                @empty
-                                    @if (!empty($urls[$envName]['app_uuid']))
-                                        <a class="dp-link dp-link-env" href="/project/{{ $envUrl }}/environment/{{ $envUuid }}/application/{{ $urls[$envName]['app_uuid'] }}/environment-variables" target="_blank" rel="noopener">env ↗</a>
-                                    @endif
-                                @endforelse
+                        <span class="dp-card-actions">
+                            <span class="dp-links-inline">
+                                <a class="dp-link" href="{{ $envUrls['api'] }}/login" target="_blank" rel="noopener">API ↗</a>
+                                <a class="dp-link" href="{{ $envUrls['front'] }}" target="_blank" rel="noopener">Front ↗</a>
+                                @if ($envUrl !== '' && $envUuid !== '')
+                                    @forelse ($colorApps as $colorName => $colorUuid)
+                                        @if ($colorUuid !== '')
+                                            <a class="dp-link dp-link-env" href="/project/{{ $envUrl }}/environment/{{ $envUuid }}/application/{{ $colorUuid }}/environment-variables" target="_blank" rel="noopener">{{ $colorLabels[$colorName] ?? $colorName }} ↗</a>
+                                        @endif
+                                    @empty
+                                        @if (!empty($envUrls['app_uuid']))
+                                            <a class="dp-link dp-link-env" href="/project/{{ $envUrl }}/environment/{{ $envUuid }}/application/{{ $envUrls['app_uuid'] }}/environment-variables" target="_blank" rel="noopener">env ↗</a>
+                                        @endif
+                                    @endforelse
+                                @endif
+                            </span>
+                            @if ($activeColor !== '' && $rollbackColor !== '')
+                                <button type="button" class="dp-btn dp-btn-sm dp-btn-rollback" wire:click="rollback('{{ $envName }}')" wire:loading.attr="disabled" wire:target="rollback" title="Вернуть трафик {{ $envName }} на предыдущий цвет {{ $rollbackColor }}">
+                                    <span wire:loading.remove wire:target="rollback">↩ rollback → {{ $rollbackColor }}</span>
+                                    <span wire:loading wire:target="rollback">откат…</span>
+                                </button>
                             @endif
                         </span>
                     @endif

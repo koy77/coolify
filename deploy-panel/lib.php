@@ -629,6 +629,128 @@ function perform_deploy(string $env, array $refs, string $tag, string $pipeline,
     return ['ok' => true, 'deployment' => (string) $deployment, 'tag' => $tag, 'color' => $color];
 }
 
+/** Latest finished deploy of an environment, optionally for one colour. */
+function last_finished_deploy(string $env, string $color = ''): ?array
+{
+    foreach (deploy_history(500) as $row) {
+        if (($row['env'] ?? '') !== $env || ($row['status'] ?? '') !== 'finished') {
+            continue;
+        }
+        if ($color !== '' && (string) ($row['color'] ?? $row['active_color'] ?? '') !== $color) {
+            continue;
+        }
+
+        return $row;
+    }
+
+    return null;
+}
+
+/**
+ * One-click rollback of a blue-green environment: point Apache at the previous colour (the
+ * release that served before the current deploy). The target colour health-checks first, so a
+ * broken previous colour never takes traffic; snippets are restored if Apache configtest fails.
+ */
+function perform_rollback(string $env): array
+{
+    $apps = apps_config();
+    if (! isset($apps[$env])) {
+        return ['ok' => false, 'error' => 'Unknown environment'];
+    }
+    $app = $apps[$env];
+    $colors = env_colors($app);
+    if ($colors === []) {
+        return ['ok' => false, 'error' => 'Environment ' . $env . ' has no blue-green colours'];
+    }
+    $from = env_active_color($env, $app);
+    $to = env_inactive_color($env, $app);
+    if ($to === '' || $to === $from || ! isset($colors[$to])) {
+        return ['ok' => false, 'error' => 'No previous colour to roll back to'];
+    }
+    foreach (deploy_history(500) as $row) {
+        if (($row['env'] ?? '') !== $env) {
+            continue;
+        }
+        if (in_array((string) ($row['status'] ?? ''), ['testing', 'queued', 'in_progress', 'running'], true)) {
+            return ['ok' => false, 'error' => 'Deploy in progress for ' . $env . ' — rollback is unavailable until it finishes'];
+        }
+    }
+    $target = $colors[$to];
+    $apiPort = (int) ($target['api_port'] ?? 0);
+    $frontPort = (int) ($target['front_port'] ?? 0);
+    if ($apiPort <= 0 || $frontPort <= 0) {
+        return ['ok' => false, 'error' => 'Colour ' . $to . ' has no ports configured'];
+    }
+    $previous = last_finished_deploy($env, $to);
+    $deployment = (string) ($previous['deployment'] ?? '');
+
+    $script = PANEL_ROOT . '/rollback.sh';
+    if (! is_file($script)) {
+        $script = dirname(__DIR__) . '/deploy-panel/rollback.sh';
+    }
+    if (! is_file($script)) {
+        return ['ok' => false, 'error' => 'rollback.sh is missing'];
+    }
+
+    $lockFile = PANEL_ROOT . '/.rollback-' . preg_replace('/[^A-Za-z0-9_-]/', '', $env) . '.lock';
+    $lock = @fopen($lockFile, 'c');
+    if ($lock === false) {
+        return ['ok' => false, 'error' => 'Cannot open rollback lock'];
+    }
+    if (! flock($lock, LOCK_EX | LOCK_NB)) {
+        fclose($lock);
+
+        return ['ok' => false, 'error' => 'Rollback already in progress'];
+    }
+    try {
+        $cmd = '/usr/bin/env bash ' . escapeshellarg($script)
+            . ' ' . escapeshellarg($env)
+            . ' ' . escapeshellarg($from)
+            . ' ' . escapeshellarg($to)
+            . ' ' . escapeshellarg((string) $apiPort)
+            . ' ' . escapeshellarg((string) $frontPort)
+            . ' ' . escapeshellarg($deployment)
+            . ' 2>&1';
+        $raw = (string) shell_exec($cmd);
+    } finally {
+        flock($lock, LOCK_UN);
+        fclose($lock);
+    }
+
+    $result = null;
+    foreach (array_reverse(preg_split('/\R/', trim($raw)) ?: []) as $line) {
+        $decoded = json_decode((string) $line, true);
+        if (is_array($decoded) && array_key_exists('ok', $decoded)) {
+            $result = $decoded;
+            break;
+        }
+    }
+    if (! is_array($result)) {
+        return ['ok' => false, 'error' => 'Rollback script returned no result: ' . mb_substr(trim($raw), 0, 300)];
+    }
+    if (! ($result['ok'] ?? false)) {
+        return [
+            'ok' => false,
+            'error' => (string) ($result['error'] ?? 'Rollback failed'),
+            'from_color' => $from,
+            'to_color' => $to,
+            'log' => (string) ($result['log'] ?? ''),
+        ];
+    }
+
+    return [
+        'ok' => true,
+        'env' => $env,
+        'from_color' => $from,
+        'to_color' => $to,
+        'deployment' => $deployment,
+        'tag' => (string) ($previous['tag'] ?? ''),
+        'api_port' => $apiPort,
+        'front_port' => $frontPort,
+        'log' => (string) ($result['log'] ?? ''),
+    ];
+}
+
 function app_env_refs(string $uuid): array
 {
     global $CONFIG;
@@ -664,7 +786,9 @@ function current_deploys(): array
     $history = deploy_history(500);
     $current = [];
     foreach (apps_config() as $name => $meta) {
+        $activeColor = env_active_color($name, $meta);
         $lastFinished = null;
+        $lastFinishedActive = null;
         $lastAny = null;
         foreach ($history as $row) {
             if (($row['env'] ?? '') !== $name) {
@@ -672,12 +796,17 @@ function current_deploys(): array
             }
             $lastAny ??= $row;
             if (($row['status'] ?? '') === 'finished') {
-                $lastFinished = $row;
-                break;
+                $lastFinished ??= $row;
+                // The stack card shows what the active colour is serving (matters after a rollback).
+                $rowColor = (string) ($row['color'] ?? $row['active_color'] ?? '');
+                if ($activeColor !== '' && $rowColor === $activeColor) {
+                    $lastFinishedActive = $row;
+                    break;
+                }
             }
         }
         $current[$name] = [
-            'current' => $lastFinished,
+            'current' => $lastFinishedActive ?? $lastFinished,
             'last' => $lastAny,
             'env_refs' => app_env_refs($meta['uuid']),
         ];

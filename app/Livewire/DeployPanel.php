@@ -167,6 +167,23 @@ class DeployPanel extends Component
         $this->loadOverview();
     }
 
+    public function rollback(string $env): void
+    {
+        $this->resetMessages();
+        $res = $this->host('POST', '?api=rollback', ['env' => $env], 40);
+        if (! ($res['ok'] ?? false)) {
+            $this->error = (string) ($res['error'] ?? 'Rollback failed');
+            $this->loadOverview();
+
+            return;
+        }
+        $from = (string) ($res['from_color'] ?? '');
+        $to = (string) ($res['to_color'] ?? '');
+        $tag = (string) ($res['tag'] ?? '');
+        $this->notice = 'Откат ' . $env . ': ' . $from . ' → ' . $to . ($tag !== '' ? ' · tag ' . $tag : '');
+        $this->loadOverview();
+    }
+
     public function poll(): void
     {
         if ($this->pipeline) {
