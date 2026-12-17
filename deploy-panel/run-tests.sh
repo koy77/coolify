@@ -96,7 +96,7 @@ docker build --target build -f docker/front/Dockerfile \
   -t "dentelo-front:${TAG}-test" dentelo-web
 
 echo "== throwaway database and redis (docker-compose.ci.yml) =="
-docker compose -f docker-compose.yml -f docker-compose.ci.yml up -d --wait db redis
+docker compose -f docker-compose.coolify.yml -f docker-compose.ci.yml up -d --wait db redis
 
 echo "== migrate dentelo_test =="
 docker run --rm --network "${COMPOSE_PROJECT_NAME}_default" "${BACKEND_ENV[@]}" \
