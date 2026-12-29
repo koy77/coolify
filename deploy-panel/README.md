@@ -13,7 +13,7 @@ Runtime data stays in `/srv/deploy-panel` (not in git):
 | `/srv/deploy-panel/cache/git/*.git` | bare mirrors used for branch lists |
 | `/srv/deploy-panel/cache/branches.json` | branch-list cache |
 | `/srv/deploy-panel/deploys.jsonl` | deploy pipeline history written by the bridge |
-| `/srv/deploy-panel/config/environments.yml` | public URLs/domains and defaults per environment (outside git) |
+| `/srv/deploy-panel/config/environments.yml` | fallback URLs/domains and defaults per environment (outside git); real domains are read from Apache vhosts at runtime |
 | `/srv/deploy-panel/config/active-<env>.json` | active colour (blue/green), the deployment that switched to it and `rolled_back_from` after a rollback |
 | `/srv/deploy-panel/runs/<id>/deploy.log` | `after-deploy.sh` output for that pipeline |
 | `/srv/deploy-panel/.rollback-<env>.lock` | lock held while a one-click rollback switches Apache |

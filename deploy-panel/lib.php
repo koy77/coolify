@@ -78,7 +78,7 @@ function panel_config(): array
         $parsed = parse_simple_yaml((string) file_get_contents($file));
         $apps = normalize_apps(is_array($parsed['environments'] ?? null) ? $parsed['environments'] : []);
         if ($apps !== []) {
-            $cache = ['apps' => $apps];
+            $cache = ['apps' => apply_apache_domains($apps)];
 
             return $cache;
         }
@@ -201,6 +201,75 @@ function normalize_apps(array $environments): array
             'front_port' => (int) ($meta['front_port'] ?? 0),
             'environment_uuid' => (string) ($meta['environment_uuid'] ?? ''),
         ];
+    }
+
+    return $apps;
+}
+
+/**
+ * Public hostnames Apache serves for each environment, read from the vhost files.
+ * A vhost that includes snippets/dentelo-<env>-<api|front>.conf maps its ServerName to that
+ * environment and side. Listener-only vhosts with a bare internal name (beta2-api on 8181) have
+ * no dot in ServerName and are ignored. When several hostnames map to the same target, HTTPS wins.
+ *
+ * @return array<string, array<string, array{host: string, scheme: string}>>
+ */
+function apache_domains(string $sitesDir = '/etc/apache2/sites-enabled'): array
+{
+    $out = [];
+    foreach (glob(rtrim($sitesDir, '/') . '/*.conf') ?: [] as $file) {
+        if (! is_file($file) || ! is_readable($file)) {
+            continue;
+        }
+        $text = (string) file_get_contents($file);
+        if (! preg_match('/^[ \t]*ServerName[ \t]+(\S+)/mi', $text, $m)) {
+            continue;
+        }
+        $host = strtolower(rtrim((string) $m[1], '.'));
+        if (! str_contains($host, '.') || ! preg_match('/^[a-z0-9.-]+$/', $host)) {
+            continue;
+        }
+        if (! preg_match_all('/^[ \t]*Include(?:Optional)?[ \t]+\S*dentelo-([a-z0-9_-]+)-(api|front)\.conf\b/mi', $text, $matches, PREG_SET_ORDER)) {
+            continue;
+        }
+        $scheme = preg_match('/SSLEngine[ \t]+on\b|:[ \t]*443\b/i', $text) ? 'https' : 'http';
+        foreach ($matches as $match) {
+            $env = strtolower((string) $match[1]);
+            $kind = strtolower((string) $match[2]);
+            if (! isset($out[$env][$kind]) || ($out[$env][$kind]['scheme'] === 'http' && $scheme === 'https')) {
+                $out[$env][$kind] = ['host' => $host, 'scheme' => $scheme];
+            }
+        }
+    }
+    ksort($out);
+
+    return $out;
+}
+
+/**
+ * Override the fallback URLs/domains from environments.yml with the hostnames Apache actually
+ * routes. Targets without a vhost keep the configured fallback (e.g. an API reachable only on a
+ * loopback port so far).
+ */
+function apply_apache_domains(array $apps, ?array $apache = null): array
+{
+    $apache ??= apache_domains();
+    foreach ($apps as $name => $app) {
+        if (! is_array($app)) {
+            continue;
+        }
+        foreach (['api', 'front'] as $kind) {
+            $entry = $apache[$name][$kind] ?? null;
+            if (! is_array($entry) || empty($entry['host'])) {
+                continue;
+            }
+            $host = (string) $entry['host'];
+            $apps[$name][$kind] = ($entry['scheme'] ?? 'https') . '://' . $host;
+            if (! is_array($apps[$name]['domains'] ?? null)) {
+                $apps[$name]['domains'] = [];
+            }
+            $apps[$name]['domains'][$kind] = $host;
+        }
     }
 
     return $apps;

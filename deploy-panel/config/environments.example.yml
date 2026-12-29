@@ -1,4 +1,7 @@
-# Публичные URL — то, что реально отдаёт Apache (vhost -> 127.0.0.1:port).
+# Fallback URL-ов. Реальные домены панель читает из Apache: /etc/apache2/sites-enabled/<host>.conf
+# -> IncludeOptional .../snippets/dentelo-<env>-{api,front}.conf (мост deploy-panel/lib.php,
+# apache_domains()). Поля api_url/front_url/domains ниже используются только для env/стороны,
+# у которых vhost'а в Apache ещё нет (например, API, доступный только на loopback-порту).
 # Рабочий файл: /srv/deploy-panel/config/environments.yml (вне git, правится на сервере).
 # После правки панель подхватывает URL на следующем запросе; deploy пишет их в env приложения.
 # The DB is not listed here: every stack keeps the DB_* variables of its Coolify app. The beta
@@ -8,12 +11,12 @@ environments:
     app_uuid: bnyhcjkqt6wssuzqbypk1cee
     environment_uuid: l511ixvkpquutxdgubvhv37j
     api_url: https://preprod.dentelo.fr
-    front_url: https://dev.dentelo.fr
+    front_url: https://front-preprod.dentelo.fr
     api_port: 8281
     front_port: 8282
     domains:
       api: preprod.dentelo.fr
-      front: dev.dentelo.fr
+      front: front-preprod.dentelo.fr
     refs:
       backend: beta
       frontend: preprod
