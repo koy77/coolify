@@ -61,7 +61,7 @@ if ($api !== null) {
             }
         }
 
-        $lock = $supersede ? deploy_control_lock() : null;
+        $lock = deploy_control_lock();
         $superseded = [];
         if ($supersede) {
             $result = cancel_active_pipelines($env);
