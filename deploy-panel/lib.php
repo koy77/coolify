@@ -1041,3 +1041,255 @@ function test_log(string $id): string
 
     return (string) preg_replace('/\x1b\[[0-9;]*[A-Za-z]/', '', $raw);
 }
+
+const ACTIVE_PIPELINE_STATUSES = ['running', 'testing', 'queued', 'in_progress'];
+
+/** Serialize deploy start/cancel decisions across the PHP server workers. */
+function deploy_control_lock()
+{
+    $handle = @fopen(PANEL_ROOT . '/.deploy-control.lock', 'c');
+    if ($handle === false) {
+        return null;
+    }
+    flock($handle, LOCK_EX);
+
+    return $handle;
+}
+
+function deploy_control_unlock($handle): void
+{
+    if ($handle) {
+        flock($handle, LOCK_UN);
+        fclose($handle);
+    }
+}
+
+function active_env_pipelines(string $env): array
+{
+    $rows = [];
+    foreach (deploy_history(300) as $row) {
+        if (($row['env'] ?? '') !== $env || empty($row['pipeline'])) {
+            continue;
+        }
+        if (in_array((string) ($row['status'] ?? ''), ACTIVE_PIPELINE_STATUSES, true)) {
+            $rows[] = $row;
+        }
+    }
+
+    return $rows;
+}
+
+function proc_cmdline(int $pid): string
+{
+    $raw = @file_get_contents('/proc/' . $pid . '/cmdline');
+    if (!is_string($raw) || $raw === '') {
+        return '';
+    }
+
+    return trim(str_replace("\0", ' ', $raw));
+}
+
+function proc_stat_fields(int $pid): array
+{
+    $stat = @file_get_contents('/proc/' . $pid . '/stat');
+    if (!is_string($stat)) {
+        return [];
+    }
+    $pos = strrpos($stat, ')');
+    if ($pos === false) {
+        return [];
+    }
+
+    return preg_split('/\s+/', trim(substr($stat, $pos + 1))) ?: [];
+}
+
+function proc_is_gone_or_zombie(int $pid): bool
+{
+    $fields = proc_stat_fields($pid);
+    if ($fields === []) {
+        return true;
+    }
+
+    return strtoupper((string) ($fields[0] ?? '')) === 'Z';
+}
+
+/** PIDs of the panel scripts that belong to one pipeline and its test run. */
+function pipeline_root_pids(string $pipeline, string $testRun): array
+{
+    $pids = [];
+    foreach (glob('/proc/[0-9]*', GLOB_ONLYDIR) ?: [] as $dir) {
+        $pid = (int) basename($dir);
+        if ($pid <= 1 || $pid === getmypid()) {
+            continue;
+        }
+        $cmd = proc_cmdline($pid);
+        if ($cmd === '') {
+            continue;
+        }
+        $isPipeline = $pipeline !== '' && str_contains($cmd, $pipeline)
+            && (str_contains($cmd, 'deploy-panel/deploy-pipeline.sh') || str_contains($cmd, 'deploy-panel/after-deploy.sh'));
+        $isTests = $testRun !== '' && str_contains($cmd, $testRun) && str_contains($cmd, 'deploy-panel/run-tests.sh');
+        if ($isPipeline || $isTests) {
+            $pids[] = $pid;
+        }
+    }
+
+    return array_values(array_unique($pids));
+}
+
+/** Expand PIDs with all descendants (children, grandchildren, ...). */
+function process_tree_pids(array $roots): array
+{
+    $children = [];
+    foreach (glob('/proc/[0-9]*', GLOB_ONLYDIR) ?: [] as $dir) {
+        $pid = (int) basename($dir);
+        $ppid = (int) (proc_stat_fields($pid)[1] ?? 0);
+        if ($ppid > 0) {
+            $children[$ppid][] = $pid;
+        }
+    }
+    $seen = [];
+    $stack = $roots;
+    while ($stack !== []) {
+        $pid = array_pop($stack);
+        if (isset($seen[$pid])) {
+            continue;
+        }
+        $seen[$pid] = true;
+        foreach ($children[$pid] ?? [] as $child) {
+            $stack[] = $child;
+        }
+    }
+
+    return array_keys($seen);
+}
+
+function kill_process_tree(array $roots, int $graceSeconds = 8): void
+{
+    $all = process_tree_pids($roots);
+    if ($all === []) {
+        return;
+    }
+    foreach ($all as $pid) {
+        if ($pid > 1 && $pid !== getmypid() && !proc_is_gone_or_zombie($pid)) {
+            @posix_kill($pid, 15);
+        }
+    }
+    $deadline = microtime(true) + $graceSeconds;
+    while (microtime(true) < $deadline) {
+        $alive = false;
+        foreach ($all as $pid) {
+            if ($pid > 1 && !proc_is_gone_or_zombie($pid)) {
+                $alive = true;
+                break;
+            }
+        }
+        if (!$alive) {
+            break;
+        }
+        usleep(200000);
+    }
+    foreach ($all as $pid) {
+        if ($pid > 1 && $pid !== getmypid() && !proc_is_gone_or_zombie($pid)) {
+            @posix_kill($pid, 9);
+        }
+    }
+}
+
+/** Remove containers, volumes, networks and images left by an interrupted test run. */
+function cleanup_cancelled_test_run(string $testRun): void
+{
+    if (!preg_match('/^[a-f0-9]{8,24}$/', $testRun)) {
+        return;
+    }
+    $tag = 'paneltest-' . $testRun;
+    $commands = [
+        'docker ps -aq --filter ' . escapeshellarg('label=com.docker.compose.project=' . $tag) . ' | xargs -r docker rm -f >/dev/null 2>&1',
+        'docker ps -aq --filter ' . escapeshellarg('ancestor=dentelo-api:' . $tag . '-test') . ' | xargs -r docker rm -f >/dev/null 2>&1',
+        'docker ps -aq --filter ' . escapeshellarg('ancestor=dentelo-front:' . $tag . '-test') . ' | xargs -r docker rm -f >/dev/null 2>&1',
+        'docker volume ls -q --filter ' . escapeshellarg('label=com.docker.compose.project=' . $tag) . ' | xargs -r docker volume rm -f >/dev/null 2>&1',
+        'docker network ls -q --filter ' . escapeshellarg('label=com.docker.compose.project=' . $tag) . ' | xargs -r docker network rm >/dev/null 2>&1',
+        'docker image rm -f dentelo-api:' . $tag . '-test dentelo-front:' . $tag . '-test dentelo-api:' . $tag
+            . ' dentelo-web:' . $tag . ' dentelo-front:' . $tag . ' dentelo-parser:' . $tag . ' >/dev/null 2>&1',
+    ];
+    shell_exec(implode('; ', $commands));
+}
+
+function wait_coolify_deployment_final(string $deployment, int $seconds = 60): string
+{
+    $deadline = microtime(true) + $seconds;
+    $status = '';
+    do {
+        [$code, $data] = coolify('GET', '/deployments/' . rawurlencode($deployment));
+        if ($code === 404) {
+            return 'not-found';
+        }
+        if ($code === 200 && is_array($data)) {
+            $status = (string) ($data['status'] ?? '');
+            if ($status !== '' && !in_array($status, ['queued', 'in_progress'], true)) {
+                return $status;
+            }
+        }
+        usleep(1000000);
+    } while (microtime(true) < $deadline);
+
+    return $status;
+}
+
+/**
+ * Stop active pipelines of an environment before GitHub starts a new deploy:
+ * kills the local test/deploy scripts, cancels a queued or building Coolify
+ * deployment and marks the superseded pipelines as cancelled.
+ *
+ * @return array{cancelled: array<int, string>, error: string}
+ */
+function cancel_active_pipelines(string $env): array
+{
+    $cancelled = [];
+    $error = '';
+    foreach (active_env_pipelines($env) as $row) {
+        $pipeline = (string) ($row['pipeline'] ?? '');
+        $testRun = (string) ($row['test_run'] ?? '');
+        $deployment = (string) ($row['deployment'] ?? '');
+        if ($pipeline === '') {
+            continue;
+        }
+
+        if ($deployment !== '') {
+            [$code, $data] = coolify('GET', '/deployments/' . rawurlencode($deployment));
+            $status = $code === 200 && is_array($data) ? (string) ($data['status'] ?? '') : '';
+            if ($code !== 200 && $code !== 404) {
+                $error = 'Cannot read Coolify deployment ' . $deployment . ': HTTP ' . $code;
+                break;
+            }
+            if ($code === 200 && !in_array($status, ['queued', 'in_progress'], true)) {
+                // Already finished/failed: let after-deploy.sh finish or fail on its own.
+                continue;
+            }
+            if ($code === 200) {
+                [$cancelCode, $cancelData, $cancelRaw] = coolify('POST', '/deployments/' . rawurlencode($deployment) . '/cancel');
+                if ($cancelCode < 200 || $cancelCode >= 300) {
+                    $message = (string) ($cancelData['message'] ?? mb_substr((string) $cancelRaw, 0, 200));
+                    if (stripos($message, 'cannot be cancelled') !== false) {
+                        continue;
+                    }
+                    $error = 'Cannot cancel Coolify deployment ' . $deployment . ': HTTP ' . $cancelCode . ' ' . $message;
+                    break;
+                }
+                $final = wait_coolify_deployment_final($deployment, 60);
+                if (in_array($final, ['queued', 'in_progress', ''], true)) {
+                    $error = 'Coolify deployment ' . $deployment . ' did not stop in time (' . ($final ?: 'unknown') . ')';
+                    break;
+                }
+            }
+        }
+
+        kill_process_tree(pipeline_root_pids($pipeline, $testRun));
+        cleanup_cancelled_test_run($testRun);
+        $testStatus = ($row['test_status'] ?? '') === 'passed' ? 'passed' : 'cancelled';
+        record_pipeline_result($pipeline, 'cancelled', $testStatus, 'superseded by a newer deploy');
+        $cancelled[] = $pipeline;
+    }
+
+    return ['cancelled' => $cancelled, 'error' => $error];
+}

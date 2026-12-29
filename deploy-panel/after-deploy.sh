@@ -65,7 +65,7 @@ for _ in $(seq 1 60); do
     | python3 -c 'import json,sys; print(json.load(sys.stdin).get("status",""))' 2>/dev/null || true)
   case "$STATUS" in
     finished) break ;;
-    failed|cancelled) fail "deployment $STATUS" ;;
+    failed|cancelled|cancelled-by-user|skipped) fail "deployment $STATUS" ;;
   esac
   sleep 20
 done

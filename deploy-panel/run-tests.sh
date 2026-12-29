@@ -66,6 +66,7 @@ cleanup() {
   echo "EXIT=$code" >>"$LOG"
 }
 trap cleanup EXIT
+trap 'exit 143' TERM INT
 
 exec 9>"$BASE/.test.lock"
 if ! flock -n 9; then

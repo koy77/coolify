@@ -27,7 +27,7 @@ Runtime data stays in `/srv/deploy-panel` (not in git):
 | `GET ?api=apps` | environments and their app UUIDs/URLs |
 | `GET ?api=branches` | branches of `Dentelo`, `dentelo-web`, `parser` (by last commit, newest first) |
 | `GET ?api=overview` | current deploy per environment, deploy history, test history, public URLs |
-| `POST ?api=deploy` | start the pipeline (tests → deploy); returns `pipeline`, `test_run`, `tag` |
+| `POST ?api=deploy` | start the pipeline (tests → deploy); returns `pipeline`, `test_run`, `tag`; optional `"supersede": true` cancels running pipelines of the env and their Coolify deployments first |
 | `GET ?api=deploy_status&id=...` | pipeline status, test status, log tail |
 | `POST ?api=deploy_start` | internal: called by `deploy-pipeline.sh` after tests pass |
 | `POST ?api=deploy_failed` | internal: called by `deploy-pipeline.sh` when tests fail |
@@ -57,6 +57,27 @@ rewrites both snippets, runs `apachectl configtest && apachectl graceful` (resto
 snippets on failure) and writes `active-<env>.json` with `rolled_back_from`. It refuses while a
 deploy pipeline of that env is running. Stack cards show the active colour and the release of that
 colour; single-app envs (production) have no button.
+
+### Superseding a running deploy (`"supersede": true`)
+
+Used only by the GitHub Actions triggers (`trigger-beta1.sh`, installed as
+`/usr/local/sbin/dentelo-beta1-deploy`); the panel button sends a plain request and keeps its
+current behaviour (disabled while it polls).
+
+With `"supersede": true` the bridge takes `.deploy-control.lock`, then for every active pipeline of
+the environment:
+
+1. If its Coolify deployment is `queued` or `in_progress`, calls
+   `POST /api/v1/deployments/{uuid}/cancel` and waits for a final status.
+2. Kills the panel scripts of that pipeline (`deploy-pipeline.sh`, `run-tests.sh`,
+   `after-deploy.sh`) with their child processes and removes the throwaway test containers,
+   volumes, networks and images.
+3. Records the old pipeline as `cancelled` (`superseded by a newer deploy`).
+
+Then it starts the new pipeline while still holding the lock. `deploy_start` re-checks the pipeline
+status under the same lock, so a cancelled pipeline cannot reach Coolify, and `deploy_failed` /
+`deploy_result` ignore already cancelled pipelines. Concurrent GitHub pushes from the two repos are
+therefore serialized: the last trigger wins.
 
 `config/environments.yml` gets a `colors` map per environment:
 

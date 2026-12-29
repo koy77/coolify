@@ -49,6 +49,7 @@ if ($api !== null) {
         $backend = (string) ($body['backend'] ?? '');
         $frontend = (string) ($body['frontend'] ?? '');
         $parser = (string) ($body['parser'] ?? '');
+        $supersede = !empty($body['supersede']);
 
         $apps = apps_config();
         if (!isset($apps[$env])) {
@@ -60,11 +61,23 @@ if ($api !== null) {
             }
         }
 
+        $lock = $supersede ? deploy_control_lock() : null;
+        $superseded = [];
+        if ($supersede) {
+            $result = cancel_active_pipelines($env);
+            if ($result['error'] !== '') {
+                deploy_control_unlock($lock);
+                json_out(['ok' => false, 'error' => $result['error']], 409);
+            }
+            $superseded = $result['cancelled'];
+        }
+
         $pipeline = 'p' . bin2hex(random_bytes(6));
         $testRun = bin2hex(random_bytes(6));
         $tag = $env . '-' . date('YmdHis');
         $dir = RUNS_DIR . '/' . $testRun;
         if (!@mkdir($dir, 0700, true) && !is_dir($dir)) {
+            deploy_control_unlock($lock);
             json_out(['ok' => false, 'error' => 'Cannot create run directory'], 500);
         }
         record_deploy_row($env, $apps[$env]['uuid'], ['backend' => $backend, 'frontend' => $frontend, 'parser' => $parser], $tag, '', $pipeline, $testRun, 'running', 'testing');
@@ -79,6 +92,7 @@ if ($api !== null) {
             . ' ' . escapeshellarg($tag)
             . ' >> ' . escapeshellarg($dir . '/pipeline.log') . ' 2>&1 & echo $!';
         $pid = trim((string) shell_exec($cmd));
+        deploy_control_unlock($lock);
 
         json_out([
             'ok' => true,
@@ -87,6 +101,7 @@ if ($api !== null) {
             'tag' => $tag,
             'pid' => $pid,
             'status' => 'testing',
+            'superseded' => $superseded,
         ]);
     }
 
@@ -133,12 +148,21 @@ if ($api !== null) {
         if (!valid_ref($tag) || pipeline_row($pipeline) === null) {
             json_out(['ok' => false, 'error' => 'Unknown pipeline or tag'], 400);
         }
+        $lock = deploy_control_lock();
+        $row = pipeline_row($pipeline);
+        $current = (string) ($row['status'] ?? '');
+        if (in_array($current, ['cancelled', 'cancel_failed', 'tests_failed', 'deploy_failed', 'finished'], true)) {
+            deploy_control_unlock($lock);
+            json_out(['ok' => false, 'error' => 'Pipeline is ' . $current], 409);
+        }
         $res = perform_deploy($env, ['backend' => $backend, 'frontend' => $frontend, 'parser' => $parser], $tag, $pipeline, $testRun);
         if (! ($res['ok'] ?? false)) {
             $error = (string) ($res['error'] ?? 'Deploy failed');
             record_pipeline_result($pipeline, 'deploy_failed', 'passed', $error);
+            deploy_control_unlock($lock);
             json_out(['ok' => false, 'error' => $error], 500);
         }
+        deploy_control_unlock($lock);
         json_out(['ok' => true, 'pipeline' => $pipeline, 'deployment' => $res['deployment'], 'tag' => $res['tag']]);
     }
 
@@ -153,6 +177,10 @@ if ($api !== null) {
         $status = (string) ($body['status'] ?? '');
         if (! preg_match('/^p[a-f0-9]{8,24}$/', $pipeline) || pipeline_row($pipeline) === null) {
             json_out(['ok' => false, 'error' => 'Unknown pipeline'], 400);
+        }
+        $pipelineRow = pipeline_row($pipeline);
+        if (in_array((string) ($pipelineRow['status'] ?? ''), ['cancelled', 'cancel_failed'], true)) {
+            json_out(['ok' => true, 'pipeline' => $pipeline, 'status' => 'ignored']);
         }
         if (! preg_match('/^[a-z0-9]{10,40}$/', $deployment)) {
             json_out(['ok' => false, 'error' => 'Invalid deployment id'], 400);
@@ -186,6 +214,10 @@ if ($api !== null) {
         $pipeline = (string) ($body['pipeline'] ?? '');
         if (!preg_match('/^p[a-f0-9]{8,24}$/', $pipeline) || pipeline_row($pipeline) === null) {
             json_out(['ok' => false, 'error' => 'Unknown pipeline'], 400);
+        }
+        $pipelineRow = pipeline_row($pipeline);
+        if (in_array((string) ($pipelineRow['status'] ?? ''), ['cancelled', 'cancel_failed'], true)) {
+            json_out(['ok' => true, 'pipeline' => $pipeline, 'status' => 'ignored']);
         }
         record_pipeline_result($pipeline, 'tests_failed', 'failed', 'tests failed');
         json_out(['ok' => true, 'pipeline' => $pipeline]);
@@ -339,6 +371,7 @@ if ($api !== null) {
     }
     .badge .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
     .badge.running { color: var(--warn); }
+    .badge.cancelled, .badge.cancel_failed { color: var(--warn); }
     .badge.finished, .badge.passed { color: var(--ok); }
     .badge.failed, .badge.error { color: var(--err); }
     .meta { color: var(--muted); font-size: 12px; }
@@ -451,7 +484,7 @@ async function pollPipeline(id) {
         badge(data.status, data.status + (data.test_status ? ' · tests: ' + data.test_status : ''));
         el('meta').textContent = 'pipeline ' + id + (data.tag ? ' · tag ' + data.tag : '') + (data.deployment ? ' · deployment ' + data.deployment : '');
         showLog(data.log);
-        if (['finished', 'failed', 'tests_failed', 'deploy_failed'].includes(data.status)) { stopPoll(); setBusy(false); }
+        if (['finished', 'failed', 'tests_failed', 'deploy_failed', 'cancelled', 'cancel_failed'].includes(data.status)) { stopPoll(); setBusy(false); }
     }, 3000);
 }
 async function doDeploy() {
