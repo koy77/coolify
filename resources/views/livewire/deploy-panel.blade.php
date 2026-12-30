@@ -269,7 +269,7 @@
         </div>
         <table class="dp-table">
             <thead>
-                <tr><th>Когда</th><th>Env</th><th>Backend</th><th>Frontend</th><th>Parser</th><th>API</th><th>Front</th><th>Tag</th><th>Тесты</th><th>Deploy</th><th>Deployment</th></tr>
+                <tr><th>Когда</th><th>Env</th><th>Backend</th><th>Frontend</th><th>Parser</th><th>API</th><th>Front</th><th>Tag</th><th>Тесты</th><th>Deploy</th></tr>
             </thead>
             <tbody>
                 @forelse ($history as $row)
@@ -294,10 +294,9 @@
                                 <a class="dp-link dp-log-link" href="{{ route('deploy-panel.deploy-log', $row['deployment']) }}" target="_blank" rel="noopener">лог ↗</a>
                             @endif
                         </td>
-                        <td class="mono">{{ !empty($row['deployment']) ? $row['deployment'] : '—' }}</td>
                     </tr>
                 @empty
-                    <tr><td colspan="11" style="color:var(--dp-faint)">Пока пусто — сделай деплой.</td></tr>
+                    <tr><td colspan="10" style="color:var(--dp-faint)">Пока пусто — сделай деплой.</td></tr>
                 @endforelse
             </tbody>
         </table>
