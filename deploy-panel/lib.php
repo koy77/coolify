@@ -1429,16 +1429,58 @@ function e2e_playwright_log(string $id): string
     return '';
 }
 
+/** The e2e/ directory with the spec sources of a run: in the clone while it runs, a copy afterwards. */
+function e2e_spec_root(string $id): string
+{
+    $dir = e2e_dir($id);
+    foreach ([$dir . '/repo/dentelo-web/e2e', $dir . '/artifacts/e2e-specs'] as $root) {
+        if (is_dir($root . '/tests')) {
+            return $root;
+        }
+    }
+
+    return '';
+}
+
+/**
+ * Is the test declared at tests/<file>:<line> marked test.fail() (a known bug, expected to fail)?
+ * Without colours the list reporter prints such a test with the same ✘ as a real failure.
+ */
+function e2e_expects_failure(string $specRoot, string $file, int $line): bool
+{
+    static $sources = [];
+    if ($specRoot === '' || $line < 1 || preg_match('#^tests/[A-Za-z0-9._/-]+\.spec\.ts$#', $file) !== 1 || str_contains($file, '..')) {
+        return false;
+    }
+    $path = $specRoot . '/' . $file;
+    if (! isset($sources[$path])) {
+        $sources[$path] = is_file($path) ? (file($path, FILE_IGNORE_NEW_LINES) ?: []) : [];
+    }
+    $lines = $sources[$path];
+    $end = min(count($lines), $line + 400);
+    for ($i = $line - 1; $i < $end; $i++) {
+        if ($i > $line - 1 && preg_match('/^\s*test(?:\.only)?\(/', $lines[$i]) === 1) {
+            break;
+        }
+        if (str_contains($lines[$i], 'test.fail(')) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 /**
  * Progress from the Playwright list reporter: "Running 65 tests using 1 worker", one line per
  * finished test ("  ✓  12 [chromium] › tests/x.spec.ts:45:5 › … (3.2s)"), then the summary
  * ("  64 passed (10.9m)", "  1 failed"). The summary, once printed, is the authoritative count.
+ * An expected failure (test.fail) counts as passed, as in the summary, and in expected_failures.
  */
-function e2e_progress(string $log): array
+function e2e_progress(string $log, string $specRoot = ''): array
 {
     $out = [
         'total' => 0, 'done' => 0, 'passed' => 0, 'failed' => 0, 'skipped' => 0, 'flaky' => 0,
-        'did_not_run' => 0, 'interrupted' => 0, 'duration' => '', 'summary' => false, 'last' => '',
+        'did_not_run' => 0, 'interrupted' => 0, 'expected_failures' => 0, 'duration' => '', 'summary' => false, 'last' => '',
     ];
     if (preg_match('/^Running (\d+) tests? using/m', $log, $m)) {
         $out['total'] = (int) $m[1];
@@ -1448,7 +1490,13 @@ function e2e_progress(string $log): array
             $out['done']++;
             $out['last'] = trim((string) preg_replace('/(\s+\((?:retry #\d+|[\d.]+(?:ms|s|m|h))\))+\s*$/u', '', $row[3]));
             if ($row[1] === '✘' || $row[1] === 'x') {
-                $out['failed']++;
+                $where = preg_match('/›\s+(tests\/[^\s:]+\.spec\.ts):(\d+):\d+/u', $row[3], $at) === 1;
+                if ($where && e2e_expects_failure($specRoot, $at[1], (int) $at[2])) {
+                    $out['expected_failures']++;
+                    $out['passed']++;
+                } else {
+                    $out['failed']++;
+                }
             } elseif ($row[1] === '-') {
                 $out['skipped']++;
             } else {
@@ -1517,7 +1565,7 @@ function e2e_cached_progress(string $id, bool $final): array
             return $cached;
         }
     }
-    $progress = e2e_progress(e2e_playwright_log($id));
+    $progress = e2e_progress(e2e_playwright_log($id), e2e_spec_root($id));
     if ($final) {
         @file_put_contents($file, json_encode($progress, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
     }
@@ -1560,6 +1608,7 @@ function e2e_row(string $id): array
         'skipped' => (int) ($progress['skipped'] ?? 0),
         'flaky' => (int) ($progress['flaky'] ?? 0),
         'did_not_run' => (int) ($progress['did_not_run'] ?? 0),
+        'expected_failures' => (int) ($progress['expected_failures'] ?? 0),
         'tests_duration' => (string) ($progress['duration'] ?? ''),
         'summary' => (bool) ($progress['summary'] ?? false),
         'report' => is_file($dir . '/artifacts/report/index.html'),

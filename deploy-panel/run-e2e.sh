@@ -26,7 +26,8 @@ LOCKED=0
 
 mkdir -p "$DIR"
 echo running > "$DIR/status"
-exec > >(tee -a "$LOG") 2>&1
+# Before this line errors land in runner.out (the bridge redirects there); from here on, in run.log.
+exec >>"$LOG" 2>&1
 
 export GIT_SSH_COMMAND="ssh -i $KEY -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=30"
 export GIT_BASE=git@github.com:dentelo-fr
@@ -42,6 +43,10 @@ finish() {
       mv "$DIR/repo/e2e-artifacts" "$DIR/artifacts"
       if [ -f "$DIR/artifacts/compose.log" ]; then
         gzip -f "$DIR/artifacts/compose.log"
+      fi
+      # The spec sources tell a test.fail() (expected failure) from a real one in playwright.log.
+      if [ -d "$DIR/repo/dentelo-web/e2e/tests" ]; then
+        mkdir -p "$DIR/artifacts/e2e-specs" && cp -r "$DIR/repo/dentelo-web/e2e/tests" "$DIR/artifacts/e2e-specs/" || true
       fi
     fi
     # scripts/e2e.sh removes its stack itself; this covers a stop before it got that far.

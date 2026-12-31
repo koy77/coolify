@@ -58,6 +58,10 @@
                     }
                 }
 
+                if ((int) ($row['expected_failures'] ?? 0) > 0) {
+                    $parts[0] .= ' (' . (int) $row['expected_failures'] . ' test.fail)';
+                }
+
                 return implode(', ', $parts);
             }
             if ((int) ($row['total'] ?? 0) > 0) {
@@ -164,6 +168,9 @@
                     <span class="big">{{ $done }}/{{ $total }}</span>
                 @endif
                 <span class="ok">✓ {{ (int) ($d['passed'] ?? 0) }}</span>
+                @if ((int) ($d['expected_failures'] ?? 0) > 0)
+                    <span class="muted" title="Тест помечен test.fail(): известный баг, падение ожидается и считается пройденным">в т.ч. {{ (int) $d['expected_failures'] }} test.fail</span>
+                @endif
                 <span class="fail">✘ {{ $failed }}</span>
                 @if ((int) ($d['skipped'] ?? 0) > 0)
                     <span class="skip">– {{ (int) $d['skipped'] }} skipped</span>
