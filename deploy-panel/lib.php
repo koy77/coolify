@@ -956,11 +956,15 @@ function overview(): array
         ];
     }
 
+    $history = deploy_history(50);
+
     return [
         'current' => current_deploys(),
-        'history' => deploy_history(50),
+        'history' => $history,
         'tests' => tests_history(30),
         'urls' => $urls,
+        'e2e' => e2e_by_pipeline(),
+        'e2e_support' => e2e_support_map($history),
     ];
 }
 
@@ -1292,4 +1296,557 @@ function cancel_active_pipelines(string $env): array
     }
 
     return ['cancelled' => $cancelled, 'error' => $error];
+}
+
+// ---------------------------------------------------------------------------------------------
+// Browser tests (Playwright, dentelo-web/e2e) on a throwaway stack. run-e2e.sh does the work; the
+// bridge starts it, reads its files and stops it. Runs live in /srv/deploy-panel/e2e/<id>/:
+// meta.json, status, finished, run.log, shas.json, summary.json and artifacts/ (playwright.log,
+// report/, test-results/, compose.log.gz).
+// ---------------------------------------------------------------------------------------------
+
+const E2E_DIR = PANEL_ROOT . '/e2e';
+const E2E_KEEP_RUNS = 20;
+/** A branch carries the browser tests when it has these files (scripts/e2e.sh checks the same). */
+const E2E_MARKERS = [
+    'backend' => 'database/seeders/E2eSeeder.php',
+    'frontend' => 'e2e/package-lock.json',
+];
+const E2E_FINAL_STATUSES = ['passed', 'failed', 'cancelled', 'interrupted'];
+
+function e2e_valid_id(string $id): bool
+{
+    return preg_match('/^[a-f0-9]{8,24}$/', $id) === 1;
+}
+
+function e2e_dir(string $id): string
+{
+    return E2E_DIR . '/' . $id;
+}
+
+function e2e_file_text(string $path): string
+{
+    return trim((string) @file_get_contents($path));
+}
+
+/** Log text safe for JSON: no colour codes, valid UTF-8 even when a tail cuts a character. */
+function e2e_clean_text(string $text): string
+{
+    $text = (string) preg_replace('/\x1b\[[0-9;?]*[A-Za-z]/', '', $text);
+
+    return mb_scrub($text, 'UTF-8');
+}
+
+/**
+ * Does the branch carry the browser tests? Read from the bare mirrors behind the branch lists
+ * (trees only, nothing is cloned). null: unknown (no mirror, not a branch of the mirror).
+ */
+function e2e_ref_support(string $repoKey, string $ref): ?bool
+{
+    static $cache = [];
+    global $CONFIG;
+    $name = (string) ($CONFIG['repos'][$repoKey] ?? '');
+    $marker = E2E_MARKERS[$repoKey] ?? '';
+    if ($name === '' || $marker === '' || ! valid_ref($ref)) {
+        return null;
+    }
+    $key = $repoKey . ':' . $ref;
+    if (array_key_exists($key, $cache)) {
+        return $cache[$key];
+    }
+    $result = null;
+    $mirror = CACHE_DIR . '/git/' . $name . '.git';
+    if (is_dir($mirror . '/objects')) {
+        $git = 'git -C ' . escapeshellarg($mirror) . ' ';
+        $commit = trim((string) shell_exec($git . 'rev-parse --verify --quiet ' . escapeshellarg('refs/heads/' . $ref . '^{commit}') . ' 2>/dev/null'));
+        if ($commit !== '') {
+            $found = trim((string) shell_exec($git . 'ls-tree --name-only ' . escapeshellarg($commit) . ' -- ' . escapeshellarg($marker) . ' 2>/dev/null'));
+            $result = $found === $marker;
+        }
+    }
+    $cache[$key] = $result;
+
+    return $result;
+}
+
+/** PIDs of the runner of one run: bash /srv/deploy-panel/run-e2e.sh <id> <backend> <frontend>. */
+function e2e_root_pids(string $id): array
+{
+    if (! e2e_valid_id($id)) {
+        return [];
+    }
+    $pids = [];
+    foreach (glob('/proc/[0-9]*', GLOB_ONLYDIR) ?: [] as $dir) {
+        $pid = (int) basename($dir);
+        if ($pid <= 1 || $pid === getmypid()) {
+            continue;
+        }
+        $cmd = proc_cmdline($pid);
+        if ($cmd !== '' && str_contains($cmd, 'deploy-panel/run-e2e.sh ' . $id . ' ') && ! proc_is_gone_or_zombie($pid)) {
+            $pids[] = $pid;
+        }
+    }
+
+    return $pids;
+}
+
+/** "running" without a live runner (host restart, kill -9) reads as "interrupted". */
+function e2e_status_of(string $id): string
+{
+    $file = e2e_dir($id) . '/status';
+    $status = e2e_file_text($file);
+    if ($status === '') {
+        return 'unknown';
+    }
+    if ($status === 'running' && e2e_root_pids($id) === []) {
+        // The runner writes its final status just before it exits: read once more.
+        clearstatcache(true, $file);
+        $status = e2e_file_text($file);
+
+        return $status === 'running' ? 'interrupted' : $status;
+    }
+
+    return $status;
+}
+
+function e2e_meta(string $id): array
+{
+    $meta = json_decode((string) @file_get_contents(e2e_dir($id) . '/meta.json'), true);
+
+    return is_array($meta) ? $meta : [];
+}
+
+/** Playwright output of a run: inside the clone while it runs, in artifacts/ once it is over. */
+function e2e_playwright_log(string $id): string
+{
+    $dir = e2e_dir($id);
+    foreach ([$dir . '/artifacts/playwright.log', $dir . '/repo/e2e-artifacts/playwright.log'] as $file) {
+        if (is_file($file)) {
+            return e2e_clean_text((string) @file_get_contents($file, false, null, 0, 4 * 1024 * 1024));
+        }
+    }
+
+    return '';
+}
+
+/**
+ * Progress from the Playwright list reporter: "Running 65 tests using 1 worker", one line per
+ * finished test ("  ✓  12 [chromium] › tests/x.spec.ts:45:5 › … (3.2s)"), then the summary
+ * ("  64 passed (10.9m)", "  1 failed"). The summary, once printed, is the authoritative count.
+ */
+function e2e_progress(string $log): array
+{
+    $out = [
+        'total' => 0, 'done' => 0, 'passed' => 0, 'failed' => 0, 'skipped' => 0, 'flaky' => 0,
+        'did_not_run' => 0, 'interrupted' => 0, 'duration' => '', 'summary' => false, 'last' => '',
+    ];
+    if (preg_match('/^Running (\d+) tests? using/m', $log, $m)) {
+        $out['total'] = (int) $m[1];
+    }
+    if (preg_match_all('/^\s+(✓|✘|-|ok|x)\s+(\d+)\s+(\[[^\]]+\]\s+›\s+.+)$/mu', $log, $rows, PREG_SET_ORDER)) {
+        foreach ($rows as $row) {
+            $out['done']++;
+            $out['last'] = trim((string) preg_replace('/(\s+\((?:retry #\d+|[\d.]+(?:ms|s|m|h))\))+\s*$/u', '', $row[3]));
+            if ($row[1] === '✘' || $row[1] === 'x') {
+                $out['failed']++;
+            } elseif ($row[1] === '-') {
+                $out['skipped']++;
+            } else {
+                $out['passed']++;
+            }
+        }
+    }
+    if (preg_match_all('/^\s+(\d+) (passed|failed|flaky|skipped|interrupted|did not run)(?: \(([^)]+)\))?\s*$/m', $log, $sums, PREG_SET_ORDER)) {
+        foreach (['passed', 'failed', 'skipped', 'flaky', 'did_not_run', 'interrupted'] as $key) {
+            $out[$key] = 0;
+        }
+        foreach ($sums as $sum) {
+            $out[str_replace(' ', '_', $sum[2])] = (int) $sum[1];
+            if (! empty($sum[3])) {
+                $out['duration'] = $sum[3];
+            }
+        }
+        $out['summary'] = true;
+    }
+
+    return $out;
+}
+
+/** Failed tests with the first line of their error, from the failure blocks Playwright prints at the end. */
+function e2e_failure_details(string $log): array
+{
+    $out = [];
+    $current = null;
+    foreach (preg_split('/\R/u', $log) ?: [] as $line) {
+        if (preg_match('/^\s+\d+\) (\[[^\]]+\] › .+?)\s*─*\s*$/u', $line, $m)) {
+            if ($current !== null) {
+                $out[] = $current;
+            }
+            $current = ['title' => trim($m[1]), 'error' => ''];
+
+            continue;
+        }
+        if ($current === null) {
+            continue;
+        }
+        if (preg_match('/^\s+\d+ (passed|failed|flaky|skipped|interrupted|did not run)\b/', $line)) {
+            $out[] = $current;
+            $current = null;
+
+            continue;
+        }
+        $text = trim($line);
+        if ($current['error'] === '' && $text !== '' && preg_match('/^[─━-]+$/u', $text) !== 1) {
+            $current['error'] = mb_substr($text, 0, 300);
+        }
+    }
+    if ($current !== null) {
+        $out[] = $current;
+    }
+
+    return array_slice($out, 0, 50);
+}
+
+/** Progress of a finished run is stored once in summary.json; a running one is parsed on each call. */
+function e2e_cached_progress(string $id, bool $final): array
+{
+    $file = e2e_dir($id) . '/summary.json';
+    if ($final && is_file($file)) {
+        $cached = json_decode((string) @file_get_contents($file), true);
+        if (is_array($cached)) {
+            return $cached;
+        }
+    }
+    $progress = e2e_progress(e2e_playwright_log($id));
+    if ($final) {
+        @file_put_contents($file, json_encode($progress, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+    }
+
+    return $progress;
+}
+
+function e2e_row(string $id): array
+{
+    $dir = e2e_dir($id);
+    $meta = e2e_meta($id);
+    $shas = json_decode((string) @file_get_contents($dir . '/shas.json'), true);
+    $shas = is_array($shas) ? $shas : [];
+    $status = e2e_status_of($id);
+    $final = in_array($status, E2E_FINAL_STATUSES, true);
+    $started = (int) ($meta['ts'] ?? @filemtime($dir));
+    $finished = (int) e2e_file_text($dir . '/finished');
+    if ($final && $finished === 0) {
+        $finished = (int) @filemtime($dir . '/status');
+    }
+    $progress = e2e_cached_progress($id, $final);
+
+    return [
+        'run' => $id,
+        'ts' => $started,
+        'finished_ts' => $finished,
+        'duration' => $started > 0 ? max(0, ($finished > 0 ? $finished : time()) - $started) : 0,
+        'status' => $status,
+        'backend' => (string) ($meta['backend'] ?? ''),
+        'frontend' => (string) ($meta['frontend'] ?? ''),
+        'pipeline' => (string) ($meta['pipeline'] ?? ''),
+        'source' => (string) ($meta['source'] ?? 'manual'),
+        'backend_sha' => substr((string) ($shas['backend'] ?? ''), 0, 8),
+        'frontend_sha' => substr((string) ($shas['frontend'] ?? ''), 0, 8),
+        'infra_sha' => substr((string) ($shas['infra'] ?? ''), 0, 8),
+        'total' => (int) ($progress['total'] ?? 0),
+        'done' => (int) ($progress['done'] ?? 0),
+        'passed' => (int) ($progress['passed'] ?? 0),
+        'failed' => (int) ($progress['failed'] ?? 0),
+        'skipped' => (int) ($progress['skipped'] ?? 0),
+        'flaky' => (int) ($progress['flaky'] ?? 0),
+        'did_not_run' => (int) ($progress['did_not_run'] ?? 0),
+        'tests_duration' => (string) ($progress['duration'] ?? ''),
+        'summary' => (bool) ($progress['summary'] ?? false),
+        'report' => is_file($dir . '/artifacts/report/index.html'),
+    ];
+}
+
+function e2e_runs(int $limit = 30): array
+{
+    $rows = [];
+    foreach (glob(E2E_DIR . '/*', GLOB_ONLYDIR) ?: [] as $dir) {
+        $id = basename($dir);
+        if (e2e_valid_id($id)) {
+            $rows[] = e2e_row($id);
+        }
+    }
+    usort($rows, fn (array $a, array $b): int => ($b['ts'] ?? 0) <=> ($a['ts'] ?? 0));
+
+    return array_slice($rows, 0, $limit);
+}
+
+function e2e_active_run(): ?string
+{
+    foreach (glob(E2E_DIR . '/*', GLOB_ONLYDIR) ?: [] as $dir) {
+        $id = basename($dir);
+        if (e2e_valid_id($id) && e2e_file_text($dir . '/status') === 'running' && e2e_root_pids($id) !== []) {
+            return $id;
+        }
+    }
+
+    return null;
+}
+
+/** Last "== step ==" line of the run log: clone, fetch, build, start, seed, playwright, tear down. */
+function e2e_phase(string $id): string
+{
+    $file = e2e_dir($id) . '/run.log';
+    if (! is_file($file)) {
+        return '';
+    }
+    $line = (string) shell_exec('grep -a -E ' . escapeshellarg('^== .+ ==$') . ' ' . escapeshellarg($file) . ' 2>/dev/null | tail -n 1');
+
+    return mb_substr(trim(e2e_clean_text($line), "= \t\n\r"), 0, 160);
+}
+
+function e2e_log_text(string $id, int $bytes): string
+{
+    $file = e2e_dir($id) . '/run.log';
+    $handle = is_file($file) ? @fopen($file, 'rb') : false;
+    if ($handle === false) {
+        return '';
+    }
+    if ((int) filesize($file) > $bytes) {
+        fseek($handle, -$bytes, SEEK_END);
+    }
+    $text = (string) stream_get_contents($handle);
+    fclose($handle);
+
+    return e2e_clean_text($text);
+}
+
+/** Screenshots, videos and traces Playwright kept (failed tests, expected failures). */
+function e2e_attachments(string $id): array
+{
+    $out = [];
+    foreach (glob(e2e_dir($id) . '/artifacts/test-results/*', GLOB_ONLYDIR) ?: [] as $dir) {
+        $files = [];
+        foreach (glob($dir . '/*') ?: [] as $file) {
+            if (is_file($file)) {
+                $files[] = [
+                    'name' => basename($file),
+                    'path' => 'test-results/' . basename($dir) . '/' . basename($file),
+                    'size' => (int) filesize($file),
+                ];
+            }
+        }
+        if ($files !== []) {
+            $out[] = ['dir' => basename($dir), 'files' => $files];
+        }
+    }
+
+    return array_slice($out, 0, 60);
+}
+
+/** Everything the run page shows: the history row, the step, the log tail and the failures. */
+function e2e_details(string $id): array
+{
+    $row = e2e_row($id);
+    $dir = e2e_dir($id);
+    $playwright = e2e_playwright_log($id);
+    $final = in_array($row['status'], E2E_FINAL_STATUSES, true);
+
+    return $row + [
+        'phase' => e2e_phase($id),
+        'last_test' => e2e_progress($playwright)['last'],
+        'failures' => e2e_failure_details($playwright),
+        'attachments' => $final ? e2e_attachments($id) : [],
+        'has_playwright_log' => is_file($dir . '/artifacts/playwright.log'),
+        'has_compose_log' => is_file($dir . '/artifacts/compose.log.gz'),
+        'log' => e2e_log_text($id, 60000),
+    ];
+}
+
+/** Absolute path of a file inside artifacts/ of a run, or null (missing, outside, not a file). */
+function e2e_artifact_path(string $id, string $relative): ?string
+{
+    if (! e2e_valid_id($id) || $relative === '' || strlen($relative) > 400 || str_contains($relative, "\0")) {
+        return null;
+    }
+    $root = realpath(e2e_dir($id) . '/artifacts');
+    if ($root === false) {
+        return null;
+    }
+    $path = realpath($root . '/' . ltrim($relative, '/'));
+    if ($path === false || ! is_file($path) || ! str_starts_with($path, $root . '/')) {
+        return null;
+    }
+
+    return $path;
+}
+
+function e2e_mime(string $path): string
+{
+    $types = [
+        'html' => 'text/html; charset=utf-8', 'htm' => 'text/html; charset=utf-8',
+        'js' => 'text/javascript; charset=utf-8', 'mjs' => 'text/javascript; charset=utf-8',
+        'css' => 'text/css; charset=utf-8', 'json' => 'application/json', 'map' => 'application/json',
+        'png' => 'image/png', 'jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'gif' => 'image/gif',
+        'svg' => 'image/svg+xml', 'ico' => 'image/x-icon', 'webm' => 'video/webm', 'mp4' => 'video/mp4',
+        'zip' => 'application/zip', 'gz' => 'application/gzip',
+        'md' => 'text/plain; charset=utf-8', 'txt' => 'text/plain; charset=utf-8', 'log' => 'text/plain; charset=utf-8',
+        'ttf' => 'font/ttf', 'woff' => 'font/woff', 'woff2' => 'font/woff2',
+    ];
+
+    return $types[strtolower(pathinfo($path, PATHINFO_EXTENSION))] ?? 'application/octet-stream';
+}
+
+/** Keep the newest runs; older run directories (logs, report, videos) are removed. */
+function e2e_prune(int $keep): void
+{
+    $runs = [];
+    foreach (glob(E2E_DIR . '/*', GLOB_ONLYDIR) ?: [] as $dir) {
+        $id = basename($dir);
+        if (e2e_valid_id($id)) {
+            $runs[$id] = (int) (e2e_meta($id)['ts'] ?? @filemtime($dir));
+        }
+    }
+    arsort($runs);
+    foreach (array_slice(array_keys($runs), max(0, $keep)) as $id) {
+        if (e2e_status_of($id) !== 'running') {
+            shell_exec('rm -rf ' . escapeshellarg(e2e_dir($id)));
+        }
+    }
+}
+
+/**
+ * Start a run of the browser tests for two refs. One run at a time: the e2e stack has fixed
+ * names, subnets and ports. Deploy pipelines use their own lock and are never blocked by it.
+ */
+function e2e_start(string $backend, string $frontend, string $pipeline = '', string $source = 'manual'): array
+{
+    $repoNames = ['backend' => 'Dentelo', 'frontend' => 'dentelo-web'];
+    foreach (['backend' => $backend, 'frontend' => $frontend] as $repoKey => $ref) {
+        if (! valid_ref($ref)) {
+            return ['ok' => false, 'code' => 400, 'error' => 'Invalid ' . $repoKey . ' ref'];
+        }
+        if (e2e_ref_support($repoKey, $ref) === false) {
+            return ['ok' => false, 'code' => 409, 'error' => $repoNames[$repoKey] . '@' . $ref . ' has no browser tests (' . E2E_MARKERS[$repoKey] . ' is missing)'];
+        }
+    }
+    if ($pipeline !== '' && preg_match('/^p[a-f0-9]{8,24}$/', $pipeline) !== 1) {
+        return ['ok' => false, 'code' => 400, 'error' => 'Invalid pipeline id'];
+    }
+    $source = in_array($source, ['manual', 'deploy-history'], true) ? $source : 'manual';
+    if (! is_dir(E2E_DIR) && ! @mkdir(E2E_DIR, 0700, true) && ! is_dir(E2E_DIR)) {
+        return ['ok' => false, 'code' => 500, 'error' => 'Cannot create ' . E2E_DIR];
+    }
+
+    $lock = @fopen(PANEL_ROOT . '/.e2e-control.lock', 'c');
+    if ($lock !== false) {
+        flock($lock, LOCK_EX);
+    }
+    try {
+        $active = e2e_active_run();
+        if ($active !== null) {
+            return ['ok' => false, 'code' => 409, 'error' => 'E2E run ' . $active . ' is still running', 'run' => $active];
+        }
+        e2e_prune(E2E_KEEP_RUNS - 1);
+
+        $id = bin2hex(random_bytes(6));
+        $dir = e2e_dir($id);
+        if (! @mkdir($dir, 0700, true)) {
+            return ['ok' => false, 'code' => 500, 'error' => 'Cannot create the run directory'];
+        }
+        file_put_contents($dir . '/meta.json', json_encode([
+            'id' => $id,
+            'ts' => time(),
+            'started' => date('c'),
+            'backend' => $backend,
+            'frontend' => $frontend,
+            'pipeline' => $pipeline,
+            'source' => $source,
+        ], JSON_UNESCAPED_SLASHES));
+        file_put_contents($dir . '/status', 'running');
+        $cmd = 'nohup /usr/bin/env bash ' . escapeshellarg(PANEL_ROOT . '/run-e2e.sh')
+            . ' ' . escapeshellarg($id)
+            . ' ' . escapeshellarg($backend)
+            . ' ' . escapeshellarg($frontend)
+            . ' > ' . escapeshellarg($dir . '/runner.out') . ' 2>&1 & echo $!';
+        $pid = trim((string) shell_exec($cmd));
+
+        return ['ok' => true, 'run' => $id, 'pid' => $pid, 'status' => 'running'];
+    } finally {
+        if ($lock !== false) {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+        }
+    }
+}
+
+/** Remove what the e2e stack of a run left: containers, volumes, networks and its images. */
+function e2e_cleanup_stack(string $id): void
+{
+    if (! e2e_valid_id($id)) {
+        return;
+    }
+    $project = escapeshellarg('label=com.docker.compose.project=dentelo-e2e');
+    $tag = 'e2e-' . $id;
+    shell_exec(implode('; ', [
+        'docker ps -aq --filter ' . $project . ' | xargs -r docker rm -f >/dev/null 2>&1',
+        'docker volume ls -q --filter ' . $project . ' | xargs -r docker volume rm -f >/dev/null 2>&1',
+        'docker network ls -q --filter ' . $project . ' | xargs -r docker network rm >/dev/null 2>&1',
+        'docker image rm -f dentelo-api:' . $tag . ' dentelo-web:' . $tag . ' dentelo-front:' . $tag . ' dentelo-e2e:' . $tag . ' >/dev/null 2>&1',
+    ]));
+}
+
+/** Stop a run: the runner and scripts/e2e.sh trap TERM and remove the stack; KILL after the grace time. */
+function e2e_cancel(string $id): array
+{
+    if (! e2e_valid_id($id) || ! is_dir(e2e_dir($id))) {
+        return ['ok' => false, 'code' => 404, 'error' => 'Unknown e2e run'];
+    }
+    $dir = e2e_dir($id);
+    $status = e2e_status_of($id);
+    if (! in_array($status, ['running', 'interrupted'], true)) {
+        return ['ok' => false, 'code' => 409, 'error' => 'E2E run is ' . $status];
+    }
+    @file_put_contents($dir . '/cancelled', (string) time());
+    kill_process_tree(e2e_root_pids($id), 20);
+    e2e_cleanup_stack($id);
+    if (is_dir($dir . '/repo/e2e-artifacts') && ! is_dir($dir . '/artifacts')) {
+        @rename($dir . '/repo/e2e-artifacts', $dir . '/artifacts');
+    }
+    shell_exec('rm -rf ' . escapeshellarg($dir . '/repo'));
+    file_put_contents($dir . '/status', 'cancelled');
+    if (! is_file($dir . '/finished')) {
+        file_put_contents($dir . '/finished', (string) time());
+    }
+
+    return ['ok' => true, 'run' => $id, 'status' => 'cancelled'];
+}
+
+/** Latest e2e run of each deploy pipeline (runs started from the deploy history). */
+function e2e_by_pipeline(): array
+{
+    $map = [];
+    foreach (array_reverse(e2e_runs(E2E_KEEP_RUNS)) as $row) {
+        if ($row['pipeline'] !== '') {
+            $map[$row['pipeline']] = array_intersect_key($row, array_flip(['run', 'status', 'total', 'done', 'passed', 'failed']));
+        }
+    }
+
+    return $map;
+}
+
+/** For each backend|frontend pair of the deploy history: do both branches carry the browser tests? */
+function e2e_support_map(array $history): array
+{
+    $map = [];
+    foreach ($history as $row) {
+        $backend = (string) ($row['backend'] ?? '');
+        $frontend = (string) ($row['frontend'] ?? '');
+        $key = $backend . '|' . $frontend;
+        if ($backend === '' || $frontend === '' || array_key_exists($key, $map)) {
+            continue;
+        }
+        $map[$key] = e2e_ref_support('backend', $backend) === true && e2e_ref_support('frontend', $frontend) === true;
+    }
+
+    return $map;
 }

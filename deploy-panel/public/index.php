@@ -37,7 +37,7 @@ if ($api !== null) {
     // Deploy history only: one file read, no Coolify calls. The panel polls it while a pipeline
     // runs so the history badges update live without reloading the page.
     if ($api === 'history') {
-        json_out(['ok' => true, 'history' => deploy_history(50)]);
+        json_out(['ok' => true, 'history' => deploy_history(50), 'e2e' => e2e_by_pipeline()]);
     }
 
     if ($api === 'deploy') {
@@ -314,6 +314,83 @@ if ($api !== null) {
             json_out(['ok' => false, 'error' => 'Invalid deployment id'], 400);
         }
         json_out(['ok' => true, 'deployment' => $id, 'log' => deployment_log_full($id)]);
+    }
+
+    // Browser tests (Playwright) on a throwaway stack: run-e2e.sh, one run at a time.
+    if ($api === 'e2e_support') {
+        $out = ['ok' => true];
+        foreach (['backend', 'frontend'] as $repoKey) {
+            $ref = (string) ($_GET[$repoKey] ?? '');
+            $out[$repoKey] = $ref === '' ? null : e2e_ref_support($repoKey, $ref);
+        }
+        json_out($out);
+    }
+
+    if ($api === 'e2e_run') {
+        $body = json_decode((string) file_get_contents('php://input'), true);
+        if (! is_array($body)) {
+            json_out(['ok' => false, 'error' => 'Invalid JSON'], 400);
+        }
+        $backend = (string) ($body['backend'] ?? '');
+        $frontend = (string) ($body['frontend'] ?? '');
+        $pipeline = (string) ($body['pipeline'] ?? '');
+        // From the deploy history: the refs are those the pipeline deployed, read here, not sent by the page.
+        if ($pipeline !== '') {
+            $row = preg_match('/^p[a-f0-9]{8,24}$/', $pipeline) === 1 ? pipeline_row($pipeline) : null;
+            if ($row === null) {
+                json_out(['ok' => false, 'error' => 'Unknown pipeline'], 404);
+            }
+            $backend = (string) ($row['backend'] ?? '');
+            $frontend = (string) ($row['frontend'] ?? '');
+        }
+        $res = e2e_start($backend, $frontend, $pipeline, (string) ($body['source'] ?? 'manual'));
+        $code = (int) ($res['code'] ?? 200);
+        unset($res['code']);
+        json_out($res, $code);
+    }
+
+    if ($api === 'e2e_runs') {
+        json_out(['ok' => true, 'runs' => e2e_runs(30)]);
+    }
+
+    if ($api === 'e2e_status') {
+        $id = (string) ($_GET['id'] ?? '');
+        if (! e2e_valid_id($id) || ! is_dir(e2e_dir($id))) {
+            json_out(['ok' => false, 'error' => 'Unknown e2e run'], 404);
+        }
+        json_out(['ok' => true] + e2e_details($id));
+    }
+
+    if ($api === 'e2e_cancel') {
+        $body = json_decode((string) file_get_contents('php://input'), true);
+        if (! is_array($body)) {
+            json_out(['ok' => false, 'error' => 'Invalid JSON'], 400);
+        }
+        $res = e2e_cancel((string) ($body['id'] ?? ''));
+        $code = (int) ($res['code'] ?? 200);
+        unset($res['code']);
+        json_out($res, $code);
+    }
+
+    if ($api === 'e2e_log') {
+        $id = (string) ($_GET['id'] ?? '');
+        if (! e2e_valid_id($id) || ! is_dir(e2e_dir($id))) {
+            json_out(['ok' => false, 'error' => 'Unknown e2e run'], 404);
+        }
+        json_out(['ok' => true, 'run' => $id, 'log' => e2e_log_text($id, 2 * 1024 * 1024)]);
+    }
+
+    // Raw file from artifacts/ of a run (Playwright report, screenshots, videos, traces).
+    if ($api === 'e2e_file') {
+        $path = e2e_artifact_path((string) ($_GET['id'] ?? ''), (string) ($_GET['path'] ?? ''));
+        if ($path === null) {
+            json_out(['ok' => false, 'error' => 'Not found'], 404);
+        }
+        header('Content-Type: ' . e2e_mime($path));
+        header('Content-Length: ' . (string) filesize($path));
+        header('Cache-Control: no-store');
+        readfile($path);
+        exit;
     }
 
     json_out(['ok' => false, 'error' => 'Unknown API method'], 404);

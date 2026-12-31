@@ -18,6 +18,8 @@ Runtime data stays in `/srv/deploy-panel` (not in git):
 | `/srv/deploy-panel/runs/<id>/deploy.log` | `after-deploy.sh` output for that pipeline |
 | `/srv/deploy-panel/.rollback-<env>.lock` | lock held while a one-click rollback switches Apache |
 | `/srv/deploy-panel/PASSWORD` | HTTP Basic password for the bridge |
+| `/srv/deploy-panel/e2e/<id>/` | browser test runs: `meta.json`, `status`, `finished`, `run.log`, `shas.json`, `summary.json`, `artifacts/` (Playwright report, `playwright.log`, `test-results/`, `compose.log.gz`); the newest 20 are kept |
+| `/srv/deploy-panel/.e2e.lock` | held by `run-e2e.sh` for the whole run: one browser test run at a time |
 | `/srv/deploy-panel/auth.php` | `password_hash` for the password above |
 
 ## Endpoints
@@ -36,6 +38,13 @@ Runtime data stays in `/srv/deploy-panel` (not in git):
 | `GET ?api=deployment&id=...` | deployment status and log tail |
 | `POST ?api=test` | manual test run for the selected refs (diagnostics) |
 | `GET ?api=test_status&id=...` | test status and log tail |
+| `GET ?api=e2e_support&backend=...&frontend=...` | do the branches carry the browser tests (`E2eSeeder.php`, `e2e/package-lock.json`), read from the branch mirrors |
+| `POST ?api=e2e_run` | start the browser tests: `{"backend","frontend"}` or `{"pipeline"}` (refs of that deploy); 409 while another run is going on |
+| `GET ?api=e2e_runs` | the last 30 runs with status, counts, duration |
+| `GET ?api=e2e_status&id=...` | one run: counts, step, failed tests, attachments, log tail |
+| `POST ?api=e2e_cancel` | stop a run `{"id"}`: kills the runner, removes the `dentelo-e2e` stack and its images |
+| `GET ?api=e2e_log&id=...` | full run log |
+| `GET ?api=e2e_file&id=...&path=...` | a file of `artifacts/` (report, screenshots, videos, traces) |
 
 ## Blue-green (zero downtime)
 
@@ -114,6 +123,28 @@ The production images are built `--no-dev` and without `tests/`: the test stages
 gate and are never deployed. The front build needs a non-empty `NEXT_PUBLIC_IMAGE_HOSTNAME`, because
 `next.config.mjs` puts it into `images.remotePatterns`.
 
+## Browser tests (`/deploy-panel/e2e`)
+
+The Coolify page **E2E tests** (sidebar, under Deploy) runs the Playwright suite of
+`dentelo-web/e2e` for two refs, the way `make e2e` runs it on a laptop. `run-e2e.sh` clones
+`dentelo-infra` `master`, fetches the backend and frontend refs (no parser: the e2e stack has none)
+and calls `scripts/e2e.sh`: production images of app/web/front built from those refs, a throwaway
+MariaDB on tmpfs, Redis and Mailpit in the compose project `dentelo-e2e`, the seeded e2e world,
+then Playwright. `docker-compose.e2e.yml` pins every database and Redis host to the stack itself,
+so no environment database is reachable, and mail goes to Mailpit.
+
+- One run at a time (`.e2e.lock`): the stack has fixed names, subnets (`10.231.77.0/24`,
+  `10.231.78.0/24`) and ports (`127.0.0.1:18086`, `13001`, `18025`). Deploy test runs take
+  `.test.lock` and are never blocked by a browser run.
+- Images are tagged `e2e-<run>` and removed after the run; the report, `playwright.log`, the
+  screenshots/videos/traces of failed tests and `compose.log.gz` stay in `e2e/<run>/artifacts/`.
+- The deploy history shows the e2e result of a pipeline in the Tests column, or a `▶ e2e` button
+  when both deployed branches carry the tests; the bridge reads the refs of the pipeline itself.
+- A branch carries the tests when it has `database/seeders/E2eSeeder.php` (Dentelo) and
+  `e2e/package-lock.json` (dentelo-web); the bridge refuses other refs before cloning anything.
+- The Playwright trace viewer needs HTTPS or localhost (service worker): over the VPN address,
+  download `trace.zip` and open it in trace.playwright.dev or `npx playwright show-trace`.
+
 ## Server setup (one time)
 
 ```bash
@@ -125,6 +156,8 @@ sudo ln -sfn /data/coolify/app/deploy-panel/deploy-pipeline.sh   /srv/deploy-pan
 sudo ln -sfn /data/coolify/app/deploy-panel/after-deploy.sh     /srv/deploy-panel/after-deploy.sh
 sudo ln -sfn /data/coolify/app/deploy-panel/rollback.sh        /srv/deploy-panel/rollback.sh
 sudo ln -sfn /data/coolify/app/deploy-panel/refresh-branches.sh  /srv/deploy-panel/refresh-branches.sh
+sudo ln -sfn /data/coolify/app/deploy-panel/run-e2e.sh          /srv/deploy-panel/run-e2e.sh
+sudo mkdir -p -m 700 /srv/deploy-panel/e2e
 sudo cp /data/coolify/app/deploy-panel/config/environments.example.yml /srv/deploy-panel/config/environments.yml
 ```
 
@@ -154,5 +187,8 @@ Edit this directory in the local clone, commit, push, then on the server:
 sudo git -C /data/coolify/app pull --ff-only fork dentelo
 sudo docker exec -u 9999 coolify php artisan view:clear
 ```
+
+New or changed routes in `routes/web.php` also need `sudo docker exec -u 9999 coolify php artisan route:cache`:
+the container caches routes at start (`bootstrap/cache/routes-v7.php`).
 
 PHP is read per request (no opcache), so no service restart is needed for PHP/Blade changes.

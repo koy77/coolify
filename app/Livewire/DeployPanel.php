@@ -2,10 +2,13 @@
 
 namespace App\Livewire;
 
+use App\Livewire\Concerns\CallsDeployBridge;
 use Livewire\Component;
 
 class DeployPanel extends Component
 {
+    use CallsDeployBridge;
+
     public array $apps = [];
 
     public array $current = [];
@@ -45,6 +48,12 @@ class DeployPanel extends Component
     public string $deploymentLog = '';
 
     public string $tag = '';
+
+    /** Latest e2e run per deploy pipeline (run, status, counts), from the bridge. */
+    public array $e2e = [];
+
+    /** "backend|frontend" => whether both branches of a history row carry the browser tests. */
+    public array $e2eSupport = [];
 
     public function mount(): void
     {
@@ -121,6 +130,8 @@ class DeployPanel extends Component
         $this->current = $res['current'] ?? [];
         $this->history = $res['history'] ?? [];
         $this->urls = $res['urls'] ?? [];
+        $this->e2e = is_array($res['e2e'] ?? null) ? $res['e2e'] : [];
+        $this->e2eSupport = is_array($res['e2e_support'] ?? null) ? $res['e2e_support'] : [];
     }
 
     public function loadBranches(): void
@@ -232,6 +243,9 @@ class DeployPanel extends Component
             if (($res['ok'] ?? false) && is_array($res['history'] ?? null)) {
                 $this->history = $res['history'];
             }
+            if (($res['ok'] ?? false) && is_array($res['e2e'] ?? null)) {
+                $this->e2e = $res['e2e'];
+            }
         }
     }
 
@@ -242,48 +256,40 @@ class DeployPanel extends Component
                 return true;
             }
         }
+        foreach ($this->e2e as $run) {
+            if ((string) ($run['status'] ?? '') === 'running') {
+                return true;
+            }
+        }
 
         return false;
+    }
+
+    /**
+     * Browser tests for the refs a deploy pipeline shipped. The bridge reads the refs of the
+     * pipeline itself; the page only names the pipeline. Opens the e2e page on the new run.
+     */
+    public function runE2e(string $pipeline): void
+    {
+        $this->resetMessages();
+        if (preg_match('/^p[a-f0-9]{8,24}$/', $pipeline) !== 1) {
+            $this->error = 'Unknown pipeline';
+
+            return;
+        }
+        $res = $this->host('POST', '?api=e2e_run', ['pipeline' => $pipeline, 'source' => 'deploy-history'], 30);
+        if (! ($res['ok'] ?? false)) {
+            $this->error = (string) ($res['error'] ?? 'E2E start failed');
+
+            return;
+        }
+        $this->redirectRoute('deploy-panel.e2e', ['run' => (string) ($res['run'] ?? '')], navigate: true);
     }
 
     private function resetMessages(): void
     {
         $this->error = '';
         $this->notice = '';
-    }
-
-    private function host(string $method, string $path, ?array $body = null, int $timeout = 15): array
-    {
-        $pass = trim((string) @file_get_contents(storage_path('app/deploy-panel-password')));
-        if ($pass === '') {
-            return ['ok' => false, 'error' => 'Deploy panel bridge is not configured (password file missing)'];
-        }
-        $ch = curl_init('http://172.17.0.1:8092/' . $path);
-        $headers = ['Accept: application/json'];
-        if ($body !== null) {
-            $headers[] = 'Content-Type: application/json';
-        }
-        curl_setopt_array($ch, [
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_CUSTOMREQUEST => $method,
-            CURLOPT_USERPWD => 'vlad:' . $pass,
-            CURLOPT_HTTPHEADER => $headers,
-            CURLOPT_TIMEOUT => $timeout,
-            CURLOPT_CONNECTTIMEOUT => 5,
-        ]);
-        if ($body !== null) {
-            curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($body));
-        }
-        $raw = curl_exec($ch);
-        $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        $err = curl_error($ch);
-        curl_close($ch);
-        $data = json_decode((string) $raw, true);
-        if (! is_array($data)) {
-            return ['ok' => false, 'error' => 'Bridge HTTP ' . $code . ($err !== '' ? ': ' . $err : '')];
-        }
-
-        return $data;
     }
 
     public function render()
